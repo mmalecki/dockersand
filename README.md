@@ -29,7 +29,9 @@ sudo make install
 
 That installs `dockersand` in `<prefix>/bin`, which needs to be on your `PATH`, its bundled hooks in
 `<prefix>/libexec/dockersand/hooks`, and the example Dockerfiles and the egress proxy setup in `<prefix>/share/dockersand`.
-`make uninstall`, with the same `PREFIX`, removes them. `DESTDIR` stages an install, for packaging.
+`make uninstall`, with the same `PREFIX`, removes them. `DESTDIR` stages an install, for packaging. Installing again
+replaces all of it: keep your own hooks in `~/.config/dockersand/hooks`, and copy `egress-proxy` elsewhere before
+changing its configuration.
 
 To run dockersand straight from a checkout instead, symlink `bin/dockersand` into a directory on your `PATH`:
 
@@ -112,13 +114,14 @@ Per-app hooks are executables named after the app. They are used to pass additio
 mounting application-specific configuration directories (such as `~/.config/opencode`). A hook prints one argument per
 line.
 
-For an app, dockersand runs the first of these that exists and is executable:
+For an app, dockersand runs the first of these that exists:
 
 1. `~/.config/dockersand/hooks/<app>` (or under `$XDG_CONFIG_HOME`, if set): your own hooks
 2. `<prefix>/libexec/dockersand/hooks/<app>`, or `libexec/dockersand/hooks` in a checkout: the bundled hooks,
    for `claude`, `codex`, `opencode`, `pi` and `all-agents`
 
-So a hook of yours replaces the bundled one of the same name, and only one hook runs.
+So a hook of yours replaces the bundled one of the same name, and only one hook runs. If it fails, or isn't
+executable, so does the launch.
 
 Hooks go by the exact name you run, and only names without a tag or a `/` get one: `claude` gets the `claude` hook,
 but `claude:latest`, `ghcr.io/acme/claude` and images you build on `claude`, such as `my-claude`, get no hook.
@@ -138,11 +141,12 @@ That runs your `claude` hook if you have one, and the bundled one otherwise. Fro
 
 ```sh
 #!/usr/bin/env bash
+set -e
 dockersand hook claude
 printf '%s\n' -e MY_VARIABLE=1
 ```
 
-In a hook, `dockersand` is always the launcher that ran it, whatever your `PATH` has.
+In a hook, `dockersand` is the launcher that ran it, even if your `PATH` has another first.
 
 dockersand captures a hook's stdout, so the hook can't check whether dockersand's is a terminal. Instead, it runs with
 `DOCKERSAND_TTY=1` when dockersand's stdin and stdout are a terminal, and `DOCKERSAND_TTY=0` otherwise. A hook for

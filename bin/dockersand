@@ -6,11 +6,9 @@ unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR
 
 state="${XDG_STATE_HOME:-$HOME/.local/state}/dockersand"
 
-# Where the launcher's own files are: under the parent of the directory its
-# real path, with symlinks resolved, is in. That is the install prefix, or the
-# checkout when bin/dockersand runs from one.
-prefix="$(realpath "${BASH_SOURCE[0]}")"
-prefix="${prefix%/*/*}"
+# The launcher's real path, with symlinks resolved. Its other files are under
+# the parent of its directory: the install prefix, or the checkout.
+self="$(realpath "${BASH_SOURCE[0]}")"
 
 # Removed if the launch fails before docker run: an unfinished clone, and a
 # session directory this launch created. exec doesn't run the trap, so a
@@ -308,37 +306,34 @@ prepare_clone() {
 }
 
 # Prints the output of the hook for app $1, if it has one: one docker arg per
-# line. A hook is an executable named after the app; the user's replaces a
-# bundled one of the same name, and only one runs. With $2 non-empty, the
-# user's is passed over.
+# line. A hook is a file named after the app; the user's replaces a bundled
+# one of the same name, and only one runs. One that can't run fails the
+# launch: the bundled hook in its place could mount more.
 #
 # DOCKERSAND_TTY tells the hook whether dockersand's stdin and stdout are a
-# terminal (1) or not (0): the hook can check its stdin, but its stdout is
-# captured. Interactive apps add -t only on a terminal. $3 is its value.
+# terminal (1) or not (0), which is $2: the hook can check its stdin, but its
+# stdout is captured. Interactive apps add -t only on a terminal.
 #
 # Hooks call other hooks with `dockersand hook <app>`, so the launcher's
-# directory goes first on the hook's PATH if need be, and nowhere else. A user hook runs
-# with DOCKERSAND_IN_USER_HOOK=<app>, for hook_command.
+# directory goes first on the hook's PATH, and nowhere else. Not if dockersand
+# on PATH is this launcher already: the directory in front could change which
+# of the hook's other commands run. DOCKERSAND_HOOK names the app, for
+# hook_command.
 print_hook() {
-  local dir hook in_user_hook="$1" hook_path="$PATH"
-  local user_hooks="${XDG_CONFIG_HOME:-$HOME/.config}/dockersand/hooks"
-  local bundled_hooks="$prefix/libexec/dockersand/hooks"
+  local app="$1" tty="$2" hook path="$PATH"
+  local config="${XDG_CONFIG_HOME:-}"
+  # Relative, it would be a directory of the project's
+  [[ "$config" == /* ]] || config="$HOME/.config"
+  local -a hooks=("$config/dockersand/hooks/$app" "${self%/*/*}/libexec/dockersand/hooks/$app")
   # Only for names without a tag or a /: with a /, the hook's name would be a
   # path into subdirectories of the hook directories
-  [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || return 0
-  for dir in "$user_hooks" "$bundled_hooks"; do
-    if [[ "$dir" == "$user_hooks" && -n "$2" ]]; then continue; fi
-    [[ "$dir" == "$user_hooks" ]] || in_user_hook=""
-    hook="$dir/$1"
+  [[ "$app" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || return 0
+  # From the hook for the same app, the bundled one: see hook_command
+  [[ "${3:-}" != bundled ]] || hooks=("${hooks[1]}")
+  for hook in "${hooks[@]}"; do
     [[ -f "$hook" ]] || continue
-    if [[ ! -x "$hook" ]]; then
-      echo "ignoring hook $hook: not executable" >&2
-      continue
-    fi
-    # Unless dockersand on PATH is already this launcher: its directory in
-    # front could change which of the hook's other commands run
-    [[ "$(command -v dockersand)" -ef "$prefix/bin/dockersand" ]] || hook_path="$prefix/bin:$PATH"
-    PATH="$hook_path" DOCKERSAND_IN_USER_HOOK="$in_user_hook" DOCKERSAND_TTY="$3" "$hook"
+    [[ "$(command -v dockersand)" -ef "$self" ]] || path="${self%/*}:$PATH"
+    PATH="$path" DOCKERSAND_HOOK="$app" DOCKERSAND_TTY="$tty" "$hook"
     return
   done
 }
@@ -347,7 +342,7 @@ run_hook() {
   local out tty=0
   local -a hook_args
   [[ ! -t 0 || ! -t 1 ]] || tty=1
-  out="$(print_hook "$app" "" "$tty")"
+  out="$(print_hook "$app" "$tty")"
   if [[ -n "$out" ]]; then
     mapfile -t hook_args <<<"$out"
     sandbox_args+=("${hook_args[@]}")
@@ -356,16 +351,16 @@ run_hook() {
 
 # dockersand hook <app>: what the app's hook prints. Called from a hook, it
 # passes on that hook's DOCKERSAND_TTY, since its own stdout is the hook's.
-# From the user's hook for the same app, it is the bundled hook, so that a
-# user hook can add to the bundled one rather than call itself.
+# From the hook for the same app, it is the bundled hook, so that a user hook
+# can add to the bundled one rather than call itself.
 hook_command() {
-  local tty="${DOCKERSAND_TTY:-}" skip_user=""
+  local tty="${DOCKERSAND_TTY:-}" from=""
   if [[ "$tty" != [01] ]]; then
     tty=0
     [[ ! -t 0 || ! -t 1 ]] || tty=1
   fi
-  [[ "${DOCKERSAND_IN_USER_HOOK:-}" != "$1" ]] || skip_user=1
-  print_hook "$1" "$skip_user" "$tty"
+  [[ "${DOCKERSAND_HOOK:-}" != "$1" ]] || from=bundled
+  print_hook "$1" "$tty" "$from"
 }
 
 # Needs runsc configured with --host-uds=open to connect to host sockets

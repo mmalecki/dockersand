@@ -410,7 +410,7 @@ test_user_hooks_replace_bundled_ones() {
 
 # With `dockersand hook <app>`, which is this launcher whatever PATH has
 test_hooks_call_other_hooks() {
-  local dir
+  local dir name
   write_hook "$user_hooks/my-claude" 'exec dockersand hook claude'
   write_hook "$fixture/bin/dockersand" 'printf "%s\n" -e PATH_LAUNCHER=1'
   run_sandbox "HOME=$fixture/hook-home" my-claude
@@ -441,24 +441,40 @@ test_hooks_call_other_hooks() {
   # From the user's hook for the same app, it is the bundled hook: the user's
   # adds to it. Also when another hook called the user's.
   write_hook "$user_hooks/claude" 'dockersand hook claude; printf "%s\n" -e USER_HOOK=1'
-  for dir in claude my-claude; do
-    run_sandbox "HOME=$fixture/hook-home" "$dir"
+  for name in claude my-claude; do
+    run_sandbox "HOME=$fixture/hook-home" "$name"
     assert_arg USER_HOOK=1
     assert_arg "type=bind,\"src=$fixture/hook-home/.claude\",\"dst=/home/work/.claude\""
   done
-  # A caller's DOCKERSAND_IN_USER_HOOK doesn't make run pass over user hooks
-  run_sandbox "HOME=$fixture/hook-home" DOCKERSAND_IN_USER_HOOK=claude claude
+  # A caller's DOCKERSAND_HOOK doesn't make run pass over user hooks
+  run_sandbox "HOME=$fixture/hook-home" DOCKERSAND_HOOK=claude claude
   assert_arg USER_HOOK=1
-  rm "$user_hooks/my-claude"
-  # One that isn't executable is ignored, with a warning
-  chmod -x "$user_hooks/claude"
-  run_sandbox "HOME=$fixture/hook-home" claude
-  rm "$user_hooks/claude"
-  assert_no_arg USER_HOOK=1
-  assert_arg "type=bind,\"src=$fixture/hook-home/.claude\",\"dst=/home/work/.claude\""
-  grep -q "ignoring hook $user_hooks/claude: not executable" "$fixture/stderr" ||
-    fail 'no warning for a hook that is not executable'
+  rm "$user_hooks/my-claude" "$user_hooks/claude"
   echo "PASS: hooks call other hooks, the user's first, and a user hook can add to the bundled one of its name"
+}
+
+# Rather than the bundled hook in its place, which could mount more
+test_hooks_that_cannot_run_fail_the_launch() {
+  write_hook "$user_hooks/claude" 'printf "%s\n" -e USER_HOOK=1'
+  chmod -x "$user_hooks/claude"
+  expect_rejected "HOME=$fixture/hook-home" run claude
+  write_hook "$user_hooks/claude" 'printf "%s\n" -e USER_HOOK=1; exit 3'
+  expect_rejected "HOME=$fixture/hook-home" run claude
+  # Also one that another hook calls
+  expect_rejected "HOME=$fixture/hook-home" run all-agents
+  rm "$user_hooks/claude"
+  echo 'PASS: a hook that is not executable, or fails, fails the launch'
+}
+
+# A relative one would be a directory of the project's
+test_relative_config_home_is_ignored() {
+  write_hook "$repo/dockersand/hooks/test" 'printf "%s\n" -e HOOK_RAN=1'
+  write_hook "$fixture/fallback-home/.config/dockersand/hooks/test" 'printf "%s\n" -e HOOK_RAN=2'
+  run_sandbox XDG_CONFIG_HOME=. "HOME=$fixture/fallback-home"
+  rm -r "$repo/dockersand" "$fixture/fallback-home/.config/dockersand/hooks/test"
+  assert_no_arg HOOK_RAN=1
+  assert_arg HOOK_RAN=2
+  echo 'PASS: a relative XDG_CONFIG_HOME is ignored'
 }
 
 # What a hook prints, for checking one; the terminal state can be given
@@ -887,6 +903,8 @@ test_user_hooks_run_for_bare_apps
 test_path_hooks_do_not_run
 test_user_hooks_replace_bundled_ones
 test_hooks_call_other_hooks
+test_hooks_that_cannot_run_fail_the_launch
+test_relative_config_home_is_ignored
 test_hook_command_prints_a_hooks_arguments
 test_bundled_hooks_found_through_a_symlink
 test_hooks_learn_whether_on_a_terminal
