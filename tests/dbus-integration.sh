@@ -3,7 +3,7 @@
 set -euo pipefail
 
 image="${1:-agents}"
-launcher="$(cd "$(dirname "$0")/.." && pwd)/dockersand"
+launcher="$(cd "$(dirname "$0")/.." && pwd)/bin/dockersand"
 fixture="$(mktemp -d /tmp/dockersand-dbus-live.XXXXXX)"
 daemon_pid=""
 cleanup() {

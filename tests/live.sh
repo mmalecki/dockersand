@@ -37,8 +37,7 @@ work_uid="$(id -u)"
 if docker info --format '{{json .SecurityOptions}}' | grep -q name=rootless; then
   work_uid=0
 fi
-root="${launcher%/*}"
-docker build -t "$image" --build-arg WORK_UID="$work_uid" -f "$root/tests/Dockerfile" "$root" \
+docker build -t "$image" --build-arg WORK_UID="$work_uid" -f "$src/tests/Dockerfile" "$src" \
   >"$fixture/build.log" 2>&1 || { cat "$fixture/build.log" >&2; fail 'test image build failed'; }
 
 git config --global user.name 'Live Test'
@@ -204,12 +203,12 @@ test_odd_project_paths_are_mounted() {
 
 test_dbus_forwarding() {
   command -v dbus-send >/dev/null || fail 'the D-Bus test needs dbus-send on the host'
-  bash "$root/tests/dbus-integration.sh" "$image"
+  bash "$src/tests/dbus-integration.sh" "$image"
 }
 
 # Mount mode from the repository root, as the README runs it
 test_nested_docker() {
-  (cd "$root" && sandbox DOCKERSAND_DIND=1 "$image" bash tests/dind.sh)
+  (cd "$src" && sandbox DOCKERSAND_DIND=1 "$image" bash tests/dind.sh)
 }
 
 # Last, so that a local run on runc, aliased as runsc, checks everything else

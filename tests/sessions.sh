@@ -48,14 +48,14 @@ case "$4" in
 esac
 EOF
 # Listing must not invoke Git, hooks, or authentication integrations.
-for executable in git gcloud gh dockersand-args-sessions; do
-  cat >"$fixture/bin/$executable" <<'EOF'
+for executable in "$fixture/bin/"{git,gcloud,gh} "$user_hooks/dockersand-args-sessions"; do
+  cat >"$executable" <<'EOF'
 #!/usr/bin/env bash
 touch "$MOCK_DOCKER_ROOT/unexpected-launch-setup"
 exit 1
 EOF
 done
-chmod +x "$fixture/bin/"*
+chmod +x "$fixture/bin/"* "$user_hooks/"*
 
 # Expected CREATED cells, written out to check the 16-character width
 created='2026-09-30 01:23'

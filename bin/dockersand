@@ -6,6 +6,12 @@ unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR
 
 state="${XDG_STATE_HOME:-$HOME/.local/state}/dockersand"
 
+# Where the launcher's own files are: under the parent of the directory its
+# real path, with symlinks resolved, is in. That is the install prefix, or the
+# checkout when bin/dockersand runs from one.
+prefix="$(realpath "${BASH_SOURCE[0]}")"
+prefix="${prefix%/*/*}"
+
 # Removed if the launch fails before docker run: an unfinished clone, and a
 # session directory this launch created. exec doesn't run the trap, so a
 # launch that reaches docker run keeps its session.
@@ -301,24 +307,32 @@ prepare_clone() {
   fi
 }
 
-# dockersand-args-<app> prints one docker arg per line. DOCKERSAND_TTY tells
+# dockersand-args-<app> prints one docker arg per line. The user's hook
+# replaces a bundled one of the same name; only one runs. DOCKERSAND_TTY tells
 # it whether dockersand's stdin and stdout are a terminal (1) or not (0): the
 # hook can check its stdin, but its stdout is captured. Interactive apps add
 # -t only on a terminal.
 run_hook() {
-  local out tty=0
+  local out dir hook tty=0
+  local user_hooks="${XDG_CONFIG_HOME:-$HOME/.config}/dockersand/hooks"
+  local bundled_hooks="$prefix/libexec/dockersand"
   local -a hook_args
   [[ ! -t 0 || ! -t 1 ]] || tty=1
-  # command -v searches PATH only for names without a slash; with one it
-  # resolves against PWD, so a repo could plant a hook for e.g.
-  # ghcr.io/acme/tool
-  if [[ "$app" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] && command -v "dockersand-args-$app" >/dev/null; then
-    out="$(DOCKERSAND_TTY="$tty" "dockersand-args-$app")"
+  # Only for names without a tag or a /: with a /, the hook's name would be a
+  # path into subdirectories of the hook directories
+  [[ "$app" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || return 0
+  for dir in "$user_hooks" "$bundled_hooks"; do
+    hook="$dir/dockersand-args-$app"
+    [[ -f "$hook" && -x "$hook" ]] || continue
+    # The hook directories go first on the hook's PATH, so that it can call
+    # other hooks by name; not on the launcher's or Docker's
+    out="$(PATH="$user_hooks:$bundled_hooks:$PATH" DOCKERSAND_TTY="$tty" "$hook")"
     if [[ -n "$out" ]]; then
       mapfile -t hook_args <<<"$out"
       sandbox_args+=("${hook_args[@]}")
     fi
-  fi
+    return 0
+  done
 }
 
 # Needs runsc configured with --host-uds=open to connect to host sockets

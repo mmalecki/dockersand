@@ -15,7 +15,13 @@ Prerequisites: [gVisor installed and configured as a Docker runtime](https://gvi
 If you would like to use SSH forwarding, configure runsc with `--host-uds=open`, and pass `--ssh` when running.
 Session D-Bus forwarding also requires `--host-uds=open`.
 
-For now, installation is manual. Drop every `dockersand*` script on your `PATH`.
+To run dockersand from a checkout, symlink `bin/dockersand` into a directory on your `PATH`:
+
+```sh
+ln -s "$PWD/bin/dockersand" "$HOME/.local/bin/"
+```
+
+dockersand finds its other files relative to where `bin/dockersand` really is, following symlinks.
 
 You will also need to build and tag the images you would like to use. The example `Dockerfile`s in `dockerfiles/` are
 `claude`, `codex`, `opencode`, `bash`, `chromium`, and a base image for them all: `agents`. To build the full suite:
@@ -83,13 +89,24 @@ If you've built the base images, running `dockersand run -it bash` will get you 
 
 ### Per-app hooks
 
-`dockersand-args-*` files are per-app hooks. They are used to pass additional arguments to Docker, allowing mounting
-application-specific configuration directories (such as `~/.config/opencode`). A hook prints one argument per line.
+`dockersand-args-*` executables are per-app hooks. They are used to pass additional arguments to Docker, allowing
+mounting application-specific configuration directories (such as `~/.config/opencode`). A hook prints one argument per
+line.
 
-Hooks are found on your `PATH` by the exact name you run, and only for names without a tag or a `/`: `claude` gets
+For an app, dockersand runs the first of these that exists and is executable:
+
+1. `~/.config/dockersand/hooks/dockersand-args-<app>` (or under `$XDG_CONFIG_HOME`, if set): your own hooks
+2. `libexec/dockersand/dockersand-args-<app>`, next to the `bin` directory that `dockersand` is in: the bundled hooks,
+   for `claude`, `codex`, `opencode`, `pi` and `all-agents`
+
+So a hook of yours replaces the bundled one of the same name, and only one hook runs. Hooks on your `PATH` don't run.
+
+Hooks go by the exact name you run, and only names without a tag or a `/` get one: `claude` gets
 `dockersand-args-claude`, but `claude:latest`, `ghcr.io/acme/claude` and images you build on `claude`, such as
-`myrepo-claude`, get no hook. To give an image of your own an app's hook, add an executable named after the image
-that calls it, as `dockersand-args-all-agents` does. For example, `dockersand-args-myrepo-claude`:
+`myrepo-claude`, get no hook. A hook runs with your hook directory, then the bundled one, first on its `PATH`, so it can
+call other hooks by name, as `dockersand-args-all-agents` does. To give an image of your own an app's hook, add an
+executable named after the image to your hook directory that calls it. For example,
+`~/.config/dockersand/hooks/dockersand-args-myrepo-claude`:
 
 ```sh
 #!/usr/bin/env bash
@@ -105,8 +122,8 @@ then too, or when their own stdin isn't a terminal, which they can check.
 The bundled hooks mount these directories read-write, so the sandbox can
 plant code that runs on the host the next time you use that app outside the sandbox (e.g. hooks in `~/.claude/settings.json`,
 plugins in `~/.config/opencode`, or MCP server commands in `~/.codex/config.toml`). Unlike `.git`, this isn't limited
-to one repository. If you also run these apps unsandboxed, review changes to their configuration, or edit the hooks to
-mount only what the app needs.
+to one repository. If you also run these apps unsandboxed, review changes to their configuration, or replace the hooks
+with your own that mount only what the app needs.
 
 ### Git strategy
 
@@ -356,7 +373,7 @@ A spec without a host port, like `3000`, gets a random one; `docker port <contai
 There are scores of us, dozens even! If you are looking for agent isolation
 in particular, [this gist](https://gist.github.com/wincent/2752d8d97727577050c043e4ff9e386e) has them all.
 
-If you're looking for something even more generic than this, `wc -l dockersand`
+If you're looking for something even more generic than this, `wc -l bin/dockersand`
 may be enlightening on the build-vs-buy conundrum.
 
 ## Tests

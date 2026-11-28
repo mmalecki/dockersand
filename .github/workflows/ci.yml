@@ -5,7 +5,8 @@ on:
     paths: &paths
       - '**/*.sh'
       - '**/*.bash'
-      - 'dockersand*'
+      - 'bin/**'
+      - 'libexec/**'
       - 'tests/**'
       - 'dockerfiles/**'
       - '.github/workflows/**'
