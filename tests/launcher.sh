@@ -162,13 +162,28 @@ test_session_switch_resumes_clone() {
   echo 'PASS: --session overrides the environment and resumes the same clone'
 }
 
+# Without -i, a shell resumed with the hint would get no input
+test_resume_hint_repeats_stdin_and_tty() {
+  local spec argv
+  for spec in ':' '-i:-i ' '-t -i:-it ' '--tty:-t ' '-ti:-it '; do
+    read -ra argv <<<"${spec%%:*}"
+    run_sandbox DOCKERSAND_GIT_STRATEGY=clone DOCKERSAND_SESSION=hint "${argv[@]}" test env
+    grep -Fqx "session hint, resume with: dockersand run --session hint ${spec#*:}test" "$fixture/stderr" ||
+      fail "wrong resume hint for '${spec%%:*}': $(head -1 "$fixture/stderr")"
+  done
+  echo 'PASS: the resume hint repeats -i and -t'
+}
+
 test_invalid_sessions_rejected() {
   local options argv
-  for options in '--session' '--session --ssh test' '--session ../escape test' '--session . test' '--session .. test'; do
+  for options in '--session' '--session --ssh test' '--session -it test' '--session ../escape test' '--session . test' '--session .. test'; do
     read -ra argv <<<"$options"
     expect_rejected DOCKERSAND_GIT_STRATEGY=clone run "${argv[@]}"
   done
   expect_rejected DOCKERSAND_GIT_STRATEGY=clone run --session '' test
+  # --session couldn't resume it
+  expect_rejected DOCKERSAND_GIT_STRATEGY=clone DOCKERSAND_SESSION=-it run test
+  grep -Fq 'invalid DOCKERSAND_SESSION: -it' "$fixture/stderr" || fail 'missing diagnostic for a session starting with -'
   expect_rejected run --session identity test
   grep -Fq 'DOCKERSAND_SESSION needs DOCKERSAND_GIT_STRATEGY=clone' "$fixture/stderr" || fail 'missing session strategy diagnostic'
   echo 'PASS: invalid session names, missing values and mount strategy are rejected'
@@ -176,8 +191,8 @@ test_invalid_sessions_rejected() {
 
 test_valued_switches_need_values() {
   local option suffix argv
-  for option in --git-strategy --entrypoint --host-gateway -e --env; do
-    for suffix in '' '--ssh test'; do
+  for option in --session --git-strategy --entrypoint --host-gateway -p --publish -e --env; do
+    for suffix in '' '--ssh test' '-it test'; do
       read -ra argv <<<"$suffix"
       expect_rejected run "$option" "${argv[@]}"
       grep -Fq -- "$option requires a value" "$fixture/stderr" || fail "missing diagnostic for $option"
@@ -384,21 +399,38 @@ test_hooks_learn_whether_on_a_terminal() {
   echo 'PASS: hooks get DOCKERSAND_TTY=1 when stdin and stdout are a terminal, 0 otherwise, and the launcher adds no -i or -t'
 }
 
-test_agent_hooks_keep_stdin_and_follow_terminal() {
-  local hook tty out
+# Runs bundled hook $1 with DOCKERSAND_TTY=$2, and its stdin on a terminal if $3
+# is 1, or /dev/null. Sets out to what it prints.
+run_agent_hook() {
+  local hook="${launcher%/*}/dockersand-args-$1"
   mkdir -p "$fixture/hook-home"
+  if (( $3 )); then
+    HOME="$fixture/hook-home" DOCKERSAND_TTY="$2" HOOK="$hook" OUT="$fixture/hook-out" SHELL="$BASH" \
+      script -qec '"$HOOK" >"$OUT"' /dev/null </dev/null >/dev/null || fail "dockersand-args-$1 failed"
+    out="$(<"$fixture/hook-out")"
+  else
+    out="$(HOME="$fixture/hook-home" DOCKERSAND_TTY="$2" "$hook" </dev/null)" || fail "dockersand-args-$1 failed"
+  fi
+}
+
+test_agent_hooks_follow_stdin_and_terminal() {
+  local hook spec tty stdin_tty want flag
   for hook in claude codex opencode pi; do
-    for tty in 0 1; do
-      out="$(HOME="$fixture/hook-home" DOCKERSAND_TTY="$tty" "${launcher%/*}/dockersand-args-$hook")"
-      grep -qx -- -i <<<"$out" || fail "dockersand-args-$hook did not keep stdin open"
-      if grep -qx -- -t <<<"$out"; then
-        (( tty )) || fail "dockersand-args-$hook added a terminal without one"
-      else
-        (( ! tty )) || fail "dockersand-args-$hook added no terminal on one"
-      fi
+    # DOCKERSAND_TTY, whether stdin is a terminal, and the flags expected.
+    # Only stdin a terminal is claude -p ... | jq, which mustn't wait for keys.
+    for spec in '0 0 -i' '0 1' '1 1 -i -t'; do
+      read -r tty stdin_tty want <<<"$spec"
+      run_agent_hook "$hook" "$tty" "$stdin_tty"
+      for flag in -i -t; do
+        if [[ " $want " == *" $flag "* ]]; then
+          grep -qx -- "$flag" <<<"$out" || fail "dockersand-args-$hook printed no $flag for: $spec"
+        elif grep -qx -- "$flag" <<<"$out"; then
+          fail "dockersand-args-$hook printed $flag for: $spec"
+        fi
+      done
     done
   done
-  echo 'PASS: bundled agent hooks keep stdin open, and add -t only on a terminal'
+  echo 'PASS: bundled agent hooks print -i and -t on a terminal, and otherwise -i only for stdin off one'
 }
 
 test_option_like_app_names_rejected() {
@@ -698,14 +730,14 @@ test_env_switches_follow_hook_and_launcher_variables() {
 
 test_invalid_env_rejected() {
   local bad
-  for bad in '' =value -p; do
+  for bad in '' =value; do
     expect_rejected run -e "$bad" test
     grep -Fq 'invalid environment variable' "$fixture/stderr" || fail "missing diagnostic for -e '$bad'"
   done
   expect_rejected DOCKERSAND_GIT_STRATEGY=clone DOCKERSAND_SESSION=badenv run --env =value test
   [[ ! -e "$XDG_STATE_HOME/dockersand/sessions/$checkout_name/badenv" ]] ||
     fail 'invalid variable left a session behind'
-  echo 'PASS: empty and option-like variable names are rejected before a session is made'
+  echo 'PASS: empty variable names are rejected before a session is made'
 }
 
 test_repository_identity_without_global_config
@@ -715,6 +747,7 @@ test_clone_uses_host_checkout_identity
 test_clone_session_keeps_repos_and_tmp_together
 test_ephemeral_tmp_skips_session_tmp
 test_session_switch_resumes_clone
+test_resume_hint_repeats_stdin_and_tty
 test_clone_holds_only_committed_history
 test_invalid_sessions_rejected
 test_valued_switches_need_values
@@ -731,7 +764,7 @@ test_bare_apps_and_unknown_subcommands_print_usage
 test_registry_path_images_skip_repo_hooks
 test_path_hooks_run_for_bare_apps
 test_hooks_learn_whether_on_a_terminal
-test_agent_hooks_keep_stdin_and_follow_terminal
+test_agent_hooks_follow_stdin_and_terminal
 test_option_like_app_names_rejected
 test_environment_identity_without_timestamps
 test_partial_environment_identity_falls_back_to_config

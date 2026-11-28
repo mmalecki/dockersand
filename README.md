@@ -74,8 +74,9 @@ For example: `dockersand run --session feature --ssh --gh codex`.
 name: `-e NAME` forwards `NAME` from your environment without putting its value on the command line.
 
 Like `docker run`, the sandbox gets your stdin only with `-i`, and a terminal only with `-t`. The bundled hooks for
-`claude`, `codex`, `opencode` and `pi` keep stdin open, and add a terminal when you run them from one. That way
-their headless modes, such as `claude -p '...' | jq`, get clean output, without carriage returns or stderr mixed in.
+`claude`, `codex`, `opencode` and `pi` add both when you run them on a terminal. Otherwise they pass on stdin only
+if it's piped in. That way their headless modes, such as `claude -p '...' | jq`, get clean output, without carriage
+returns or stderr mixed in, and don't wait for input from your keyboard.
 
 The easiest way to explore the environment (without building anything) is running `dockersand run -it alpine`.
 If you've built the base images, running `dockersand run -it bash` will get you the same environment the agent images run in.
@@ -85,10 +86,21 @@ If you've built the base images, running `dockersand run -it bash` will get you 
 `dockersand-args-*` files are per-app hooks. They are used to pass additional arguments to Docker, allowing mounting
 application-specific configuration directories (such as `~/.config/opencode`). A hook prints one argument per line.
 
+Hooks are found on your `PATH` by the exact name you run, and only for names without a tag or a `/`: `claude` gets
+`dockersand-args-claude`, but `claude:latest`, `ghcr.io/acme/claude` and images you build on `claude`, such as
+`myrepo-claude`, get no hook. To give an image of your own an app's hook, add an executable named after the image
+that calls it, as `dockersand-args-all-agents` does. For example, `dockersand-args-myrepo-claude`:
+
+```sh
+#!/usr/bin/env bash
+exec dockersand-args-claude
+```
+
 dockersand captures a hook's stdout, so the hook can't check whether dockersand's is a terminal. Instead, it runs with
 `DOCKERSAND_TTY=1` when dockersand's stdin and stdout are a terminal, and `DOCKERSAND_TTY=0` otherwise. A hook for
-an interactive app prints `-i`, and `-t` only when `DOCKERSAND_TTY=1`. Docker refuses to start with `-i` and `-t`
-when stdin isn't a terminal, and `-t` gives piped output carriage returns, with stderr mixed in.
+an interactive app prints `-t` only when `DOCKERSAND_TTY=1`: Docker refuses to start with `-i` and `-t` when stdin
+isn't a terminal, and `-t` gives piped output carriage returns, with stderr mixed in. The bundled hooks print `-i`
+then too, or when their own stdin isn't a terminal, which they can check.
 
 The bundled hooks mount these directories read-write, so the sandbox can
 plant code that runs on the host the next time you use that app outside the sandbox (e.g. hooks in `~/.claude/settings.json`,

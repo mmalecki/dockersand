@@ -12,7 +12,9 @@ printf '%s\n' \
   --mount "$(bind "$HOME/.agents" /home/work/.agents)" \
   -e PARALLEL_API_KEY
 
-# Stdin always, for prompts piped to headless modes. A terminal only when
-# dockersand runs on one, so their piped output stays free of \r and stderr.
-printf '%s\n' -i
+# Stdin on a terminal, or when it's piped in, such as a prompt for a headless
+# mode. Not when only stdin is a terminal, as in claude -p ... | jq: headless
+# modes would wait for keystrokes, arriving as piped input.
+if [[ "${DOCKERSAND_TTY:-}" == 1 || ! -t 0 ]]; then printf '%s\n' -i; fi
+# A terminal only on one, so piped output stays free of \r and stderr
 if [[ "${DOCKERSAND_TTY:-}" == 1 ]]; then printf '%s\n' -t; fi

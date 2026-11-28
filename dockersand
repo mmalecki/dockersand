@@ -22,9 +22,11 @@ cleanup_failed_launch() {
 trap cleanup_failed_launch EXIT
 
 # Arguments for docker run, collected by run_app and the functions it calls.
-# They also share app, the repo variables that resolve_repo sets, and the
-# mount_src and mount_dst of the project mount.
+# They also share app, the repo variables that resolve_repo sets, the
+# mount_src and mount_dst of the project mount, and io_flags: i for -i and t
+# for -t, for each given.
 sandbox_args=()
+io_flags=""
 
 die() {
   echo "$*" >&2
@@ -242,15 +244,16 @@ make_clone() {
 # Makes or reuses the session's clone, and mounts it in place of the checkout,
 # and the session's /tmp unless DOCKERSAND_EPHEMERAL_TMP=1
 prepare_clone() {
-  local session checkout_name container_name session_dir repos clone
+  local session checkout_name container_name session_dir repos clone hint_flags=""
   if (( ! in_repo )); then
     die "DOCKERSAND_GIT_STRATEGY=clone needs a git repository"
   fi
   # DOCKERSAND_SESSION picks the clone, so that runs are isolated from
   # each other unless they resume a session by name
   session="${DOCKERSAND_SESSION:-$(od -An -N4 -tx4 /dev/urandom | tr -d ' ')}"
-  if [[ ! "$session" =~ ^[A-Za-z0-9._-]+$ || "$session" == . || "$session" == .. ]]; then
-    die "invalid DOCKERSAND_SESSION: $session (expected [A-Za-z0-9._-]+)"
+  # Not starting with -, which --session would take for an option
+  if [[ ! "$session" =~ ^[A-Za-z0-9._][A-Za-z0-9._-]*$ || "$session" == . || "$session" == .. ]]; then
+    die "invalid DOCKERSAND_SESSION: $session (expected [A-Za-z0-9._-]+, not starting with -)"
   fi
   checkout_name="$repo_dir-$(printf %s "$rp_repo" | sha256sum | cut -c1-8)"
   # Docker refuses a second container with the same name, so a session runs
@@ -259,7 +262,10 @@ prepare_clone() {
   if docker container inspect "$container_name" >/dev/null 2>&1; then
     die "session $session is already running (container $container_name)"
   fi
-  echo "session $session, resume with: dockersand run --session $session $app" >&2
+  # Without -i, a resumed shell would get no input
+  [[ "$io_flags" != *i* ]] || hint_flags+=i
+  [[ "$io_flags" != *t* ]] || hint_flags+=t
+  echo "session $session, resume with: dockersand run --session $session${hint_flags:+ -$hint_flags} $app" >&2
   # Everything the session keeps is under session_dir, so deleting it drops the
   # session. The whole of ~/repos is mounted, with the clone in it, so that
   # worktrees the sandbox creates next to the clone (../<name>) persist too.
@@ -565,8 +571,9 @@ EOF
 }
 
 # Fails unless option $1 has a value. Takes the remaining arguments, "$@".
+# A value starting with - is an option instead, as in --session -it bash.
 need_value() {
-  if (( $# < 2 )) || [[ "$2" == --* ]]; then
+  if (( $# < 2 )) || [[ "$2" == -* ]]; then
     die "$1 requires a value"
   fi
 }
@@ -608,16 +615,15 @@ run_app() {
         ;;
       -e | --env)
         need_value "$@"
-        # Docker fails on an empty name only after a session is made, and
-        # would take a mistyped option such as -e -p as a variable
-        [[ "$2" =~ ^[^=-] ]] || die "invalid environment variable: $2 (expected NAME[=VALUE])"
+        # Docker fails on an empty name only after a session is made
+        [[ "$2" =~ ^[^=] ]] || die "invalid environment variable: $2 (expected NAME[=VALUE])"
         user_args+=(-e "$2")
         shift 2
         ;;
       # Like docker run, no stdin or terminal unless asked for
-      -i | --interactive) user_args+=(-i); shift ;;
-      -t | --tty) user_args+=(-t); shift ;;
-      -it | -ti) user_args+=(-i -t); shift ;;
+      -i | --interactive) user_args+=(-i); io_flags+=i; shift ;;
+      -t | --tty) user_args+=(-t); io_flags+=t; shift ;;
+      -it | -ti) user_args+=(-i -t); io_flags+=it; shift ;;
       --) shift; break ;;
       *) break ;;
     esac
