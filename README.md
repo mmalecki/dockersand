@@ -74,12 +74,6 @@ name: `-e NAME` forwards `NAME` from your environment without putting its value 
 The easiest way to explore the environment (without building anything) is running `dockersand run alpine`.
 If you've built the base images, running `dockersand run bash` will get you the same environment the agent images run in.
 
-### Per-repo image
-
-If you launch `dockersand` inside a git repository, it will first check for an image named `<repo-name>-<app>`,
-before falling back to `<app>`.
-This enables baking custom images per repository, including repository-specific tooling.
-
 ### Per-app hooks
 
 `dockersand-args-*` files are per-app hooks. They are used to pass additional arguments to Docker, allowing mounting

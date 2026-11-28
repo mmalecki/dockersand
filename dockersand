@@ -567,7 +567,7 @@ need_value() {
 
 # Launches the sandbox: everything after the app passes through to the image
 run_app() {
-  local img work_dir var default_strategy=mount publish_set=0
+  local work_dir var default_strategy=mount publish_set=0
   local -a env_vars=()
 
   while (( $# )); do
@@ -623,11 +623,6 @@ run_app() {
 
   check_opt_ins
   resolve_repo
-  # A per-repo image takes precedence
-  img="$app"
-  if (( in_repo )) && docker image inspect "$repo_dir-$app" >/dev/null 2>&1; then
-    img="$repo_dir-$app"
-  fi
 
   # Before prepare_clone, so an invalid port doesn't leave a session behind
   publish_args
@@ -650,7 +645,7 @@ run_app() {
     *) die "unknown DOCKERSAND_GIT_STRATEGY: $DOCKERSAND_GIT_STRATEGY (expected mount or clone)" ;;
   esac
 
-  echo "launching sandbox image $img..." >&2
+  echo "launching sandbox image $app..." >&2
 
   isolation_args
   run_hook
@@ -678,7 +673,7 @@ run_app() {
     --mount "$(bind_mount "$mount_src" "$mount_dst")" \
     -w "$work_dir/$subdir" \
     "${sandbox_args[@]}" \
-    "$img" "$@"
+    "$app" "$@"
 }
 
 main() {
