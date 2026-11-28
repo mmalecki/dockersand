@@ -15,16 +15,33 @@ Prerequisites: [gVisor installed and configured as a Docker runtime](https://gvi
 If you would like to use SSH forwarding, configure runsc with `--host-uds=open`, and pass `--ssh` when running.
 Session D-Bus forwarding also requires `--host-uds=open`.
 
-To run dockersand from a checkout, symlink `bin/dockersand` into a directory on your `PATH`:
+From a checkout, install into `~/.local`, without root:
+
+```sh
+make install PREFIX=$HOME/.local
+```
+
+or into `/usr/local`:
+
+```sh
+sudo make install
+```
+
+That installs `dockersand` in `<prefix>/bin`, which needs to be on your `PATH`, its bundled hooks in
+`<prefix>/libexec/dockersand`, and the example Dockerfiles and the egress proxy setup in `<prefix>/share/dockersand`.
+`make uninstall`, with the same `PREFIX`, removes them. `DESTDIR` stages an install, for packaging.
+
+To run dockersand straight from a checkout instead, symlink `bin/dockersand` into a directory on your `PATH`:
 
 ```sh
 ln -s "$PWD/bin/dockersand" "$HOME/.local/bin/"
 ```
 
-dockersand finds its other files relative to where `bin/dockersand` really is, following symlinks.
+Either way, dockersand finds its other files relative to where `bin/dockersand` really is, following symlinks.
 
 You will also need to build and tag the images you would like to use. The example `Dockerfile`s in `dockerfiles/` are
-`claude`, `codex`, `opencode`, `bash`, `chromium`, and a base image for them all: `agents`. To build the full suite:
+`claude`, `codex`, `opencode`, `bash`, `chromium`, and a base image for them all: `agents`. To build the full suite,
+from a checkout or `<prefix>/share/dockersand`:
 
 ```sh
 docker build -t agents -f dockerfiles/Dockerfile.agents .
@@ -96,7 +113,7 @@ line.
 For an app, dockersand runs the first of these that exists and is executable:
 
 1. `~/.config/dockersand/hooks/dockersand-args-<app>` (or under `$XDG_CONFIG_HOME`, if set): your own hooks
-2. `libexec/dockersand/dockersand-args-<app>`, next to the `bin` directory that `dockersand` is in: the bundled hooks,
+2. `<prefix>/libexec/dockersand/dockersand-args-<app>`, or `libexec/dockersand` in a checkout: the bundled hooks,
    for `claude`, `codex`, `opencode`, `pi` and `all-agents`
 
 So a hook of yours replaces the bundled one of the same name, and only one hook runs. Hooks on your `PATH` don't run.
@@ -382,6 +399,8 @@ Run `bash tests/launcher.sh` to check Git identity resolution and runtime select
 util-linux's `script`, to run the launcher on a terminal.
 Run `bash tests/remotes.sh` to check clone fetch/push URLs, host URL rewrites, and pushes to multiple local destinations.
 Run `bash tests/sessions.sh` to check session discovery, live status, and Docker failure handling using a mock Docker command.
+Run `bash tests/install.sh` to check `make install` and `make uninstall` with `PREFIX` and `DESTDIR`, and that the
+installed launcher runs the hooks installed with it.
 Run `bash tests/live.sh` to launch real sandboxes from a test image it builds from `tests/Dockerfile`: it checks what
 the mount and clone strategies expose, sessions, published ports, SSH forwarding, D-Bus forwarding and nested Docker
 (with the two tests below), and that the sandbox runs on gVisor. It needs Docker with the `runsc` runtime, configured
