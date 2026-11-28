@@ -423,13 +423,25 @@ test_hooks_call_other_hooks_by_name() {
     assert_arg "type=bind,\"src=$fixture/hook-home/$dir\",\"dst=/home/work/$dir\""
   done
   assert_no_arg PATH_HOOK=1
-  # The user's hooks come first
-  write_hook "$user_hooks/dockersand-args-claude" 'printf "%s\n" -e USER_HOOK=1'
-  run_sandbox "HOME=$fixture/hook-home" myrepo-claude
-  rm "$user_hooks/dockersand-args-myrepo-claude" "$user_hooks/dockersand-args-claude" "$fixture/bin/dockersand-args-claude"
+  # A user hook adds to the bundled one of its name, rather than calling itself
+  write_hook "$user_hooks/dockersand-args-claude" 'dockersand-args-claude; printf "%s\n" -e USER_HOOK=1'
+  run_sandbox "HOME=$fixture/hook-home" claude
   assert_arg USER_HOOK=1
-  assert_no_arg_matching '*"dst=/home/work/.claude"*'
-  echo "PASS: hooks call other hooks by name, the user's before the bundled ones, and never those on PATH"
+  assert_arg "type=bind,\"src=$fixture/hook-home/.claude\",\"dst=/home/work/.claude\""
+  # And by name, hooks get the bundled ones, not the user's
+  run_sandbox "HOME=$fixture/hook-home" myrepo-claude
+  rm "$user_hooks/dockersand-args-myrepo-claude" "$fixture/bin/dockersand-args-claude"
+  assert_arg "type=bind,\"src=$fixture/hook-home/.claude\",\"dst=/home/work/.claude\""
+  assert_no_arg USER_HOOK=1
+  # One that isn't executable is ignored, with a warning
+  chmod -x "$user_hooks/dockersand-args-claude"
+  run_sandbox "HOME=$fixture/hook-home" claude
+  rm "$user_hooks/dockersand-args-claude"
+  assert_no_arg USER_HOOK=1
+  assert_arg "type=bind,\"src=$fixture/hook-home/.claude\",\"dst=/home/work/.claude\""
+  grep -q "ignoring hook $user_hooks/dockersand-args-claude: not executable" "$fixture/stderr" ||
+    fail 'no warning for a hook that is not executable'
+  echo 'PASS: hooks call bundled hooks by name, never those on PATH, and a user hook can add to the bundled one'
 }
 
 # As when bin/dockersand is linked into a directory on PATH

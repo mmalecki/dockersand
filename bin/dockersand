@@ -323,10 +323,15 @@ run_hook() {
   [[ "$app" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || return 0
   for dir in "$user_hooks" "$bundled_hooks"; do
     hook="$dir/dockersand-args-$app"
-    [[ -f "$hook" && -x "$hook" ]] || continue
-    # The hook directories go first on the hook's PATH, so that it can call
-    # other hooks by name; not on the launcher's or Docker's
-    out="$(PATH="$user_hooks:$bundled_hooks:$PATH" DOCKERSAND_TTY="$tty" "$hook")"
+    [[ -f "$hook" ]] || continue
+    if [[ ! -x "$hook" ]]; then
+      echo "ignoring hook $hook: not executable" >&2
+      continue
+    fi
+    # The bundled hooks go first on the hook's PATH, so that it can call them
+    # by name; not on the launcher's or Docker's. The user's don't, so that a
+    # user hook can add to the bundled one of its own name, not call itself.
+    out="$(PATH="$bundled_hooks:$PATH" DOCKERSAND_TTY="$tty" "$hook")"
     if [[ -n "$out" ]]; then
       mapfile -t hook_args <<<"$out"
       sandbox_args+=("${hook_args[@]}")
