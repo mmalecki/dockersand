@@ -91,6 +91,13 @@ run_sandbox() {
   mapfile -d '' -t args <"$FAKE_DOCKER_ARGS_FILE"
 }
 
+# Like run_sandbox, but expect exactly the previous launch's docker argv.
+expect_same_launch() {
+  cp "$FAKE_DOCKER_ARGS_FILE" "$fixture/previous-args"
+  run_sandbox "$@"
+  cmp -s "$fixture/previous-args" "$FAKE_DOCKER_ARGS_FILE" || fail "docker run arguments changed for: $*"
+}
+
 # Fails unless the launcher, given "[NAME=value...] [its arguments]", refuses
 # without calling docker run. Its diagnostics are left in $fixture/stderr.
 expect_rejected() {

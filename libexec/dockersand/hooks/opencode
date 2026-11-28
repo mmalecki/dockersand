@@ -1,23 +1,8 @@
 #!/usr/bin/env bash
 set -e
+hook="$(realpath -- "$0")"
+# shellcheck source=libexec/dockersand/agent.bash
+source "${hook%/*/*}/agent.bash"
 
-# --mount is parsed as CSV: quote each field, doubling any '"'
-bind() { printf 'type=bind,"src=%s","dst=%s"' "${1//\"/\"\"}" "${2//\"/\"\"}"; }
-
-# --mount needs the source to exist
-mkdir -p \
-  "$HOME/.config/opencode" \
-  "$HOME/.local/share/opencode" \
-  "$HOME/.local/state/opencode"
-
-printf '%s\n' \
-  --mount "$(bind "$HOME/.config/opencode" /home/work/.config/opencode)" \
-  --mount "$(bind "$HOME/.local/share/opencode" /home/work/.local/share/opencode)" \
-  --mount "$(bind "$HOME/.local/state/opencode" /home/work/.local/state/opencode)"
-
-# Stdin on a terminal, or when it's piped in, such as a prompt for a headless
-# mode. Not when only stdin is a terminal, as in claude -p ... | jq: headless
-# modes would wait for keystrokes, arriving as piped input.
-if [[ "${DOCKERSAND_TTY:-}" == 1 || ! -t 0 ]]; then printf '%s\n' -i; fi
-# A terminal only on one, so piped output stays free of \r and stderr
-if [[ "${DOCKERSAND_TTY:-}" == 1 ]]; then printf '%s\n' -t; fi
+mount_dirs .config/opencode .local/share/opencode .local/state/opencode
+agent_stdio

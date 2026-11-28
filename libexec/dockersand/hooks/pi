@@ -1,20 +1,9 @@
 #!/usr/bin/env bash
 set -e
+hook="$(realpath -- "$0")"
+# shellcheck source=libexec/dockersand/agent.bash
+source "${hook%/*/*}/agent.bash"
 
-# --mount is parsed as CSV: quote each field, doubling any '"'
-bind() { printf 'type=bind,"src=%s","dst=%s"' "${1//\"/\"\"}" "${2//\"/\"\"}"; }
-
-# --mount needs the source to exist
-mkdir -p "$HOME/.pi" "$HOME/.agents"
-
-printf '%s\n' \
-  --mount "$(bind "$HOME/.pi" /home/work/.pi)" \
-  --mount "$(bind "$HOME/.agents" /home/work/.agents)" \
-  -e PARALLEL_API_KEY
-
-# Stdin on a terminal, or when it's piped in, such as a prompt for a headless
-# mode. Not when only stdin is a terminal, as in claude -p ... | jq: headless
-# modes would wait for keystrokes, arriving as piped input.
-if [[ "${DOCKERSAND_TTY:-}" == 1 || ! -t 0 ]]; then printf '%s\n' -i; fi
-# A terminal only on one, so piped output stays free of \r and stderr
-if [[ "${DOCKERSAND_TTY:-}" == 1 ]]; then printf '%s\n' -t; fi
+mount_dirs .pi .agents
+printf '%s\n' -e PARALLEL_API_KEY
+agent_stdio

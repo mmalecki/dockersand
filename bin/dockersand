@@ -74,25 +74,18 @@ has_line() {
 sessions_list() {
   local root dir checkout session container_name names details prefix status container command created
   local result=0 docker_available=1
-  local -a directories=()
   root="$(realpath -m "$state/sessions")"
   shopt -s nullglob dotglob
+  printf '%-20s %-12s %-16s %s\t%s\t%s\n' 'SESSION ID' STATE CREATED 'SANDBOX DIRECTORY' CONTAINER COMMAND
   for dir in "$root"/*/*; do
     # Do not follow sandbox-controlled links or inspect Git inside a session.
     [[ -d "$dir" && ! -L "$dir" && ! -L "${dir%/*}" ]] || continue
     session="${dir##*/}"
     [[ "$session" =~ ^[A-Za-z0-9._-]+$ ]] || continue
-    directories+=("$dir")
-  done
-
-  printf '%-20s %-12s %-16s %s\t%s\t%s\n' 'SESSION ID' STATE CREATED 'SANDBOX DIRECTORY' CONTAINER COMMAND
-  ((${#directories[@]})) || return 0
-  if ! names="$(docker_container_names)"; then
-    docker_available=0
-    result=1
-  fi
-  for dir in "${directories[@]}"; do
-    session="${dir##*/}"
+    # Query Docker only once there is a session to report.
+    if [[ ! -v names ]]; then
+      names="$(docker_container_names)" || docker_available=0
+    fi
     checkout="${dir%/*}"
     container_name="$(session_container_name "${checkout##*/}" "$session")"
     # Birth time of the session directory, made on the session's first run.
@@ -130,16 +123,13 @@ sessions_list() {
       else
         # --rm may remove a container between listing and inspection. Only
         # call it idle after another successful query confirms it is gone.
-        if ! names="$(docker_container_names)"; then
-          docker_available=0
+        names="$(docker_container_names)" || docker_available=0
+        if (( ! docker_available )) || has_line "$names" "$container_name"; then
           status=unknown
-          result=1
-        elif has_line "$names" "$container_name"; then
-          status=unknown
-          result=1
         fi
       fi
     fi
+    [[ "$status" != unknown ]] || result=1
     printf '%-20s %-12s %-16s %q\t%s\t%s\n' "$session" "$status" "$created" "$dir" "$container" "$command"
   done
   if (( result )); then

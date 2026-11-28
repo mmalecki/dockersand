@@ -109,10 +109,8 @@ assert_forwarded "$socket"
 assert_arg "type=bind,\"src=$fixture/ssh-agent.sock\",\"dst=/run/dockersand/ssh-agent.sock\""
 echo 'PASS: D-Bus and SSH forwarding work together'
 
-cp "$FAKE_DOCKER_ARGS_FILE" "$fixture/forwarding-args"
-run_sandbox DOCKERSAND_DBUS=0 DOCKERSAND_SSH=0 "DBUS_SESSION_BUS_ADDRESS=unix:path=$socket" \
+expect_same_launch DOCKERSAND_DBUS=0 DOCKERSAND_SSH=0 "DBUS_SESSION_BUS_ADDRESS=unix:path=$socket" \
   "SSH_AUTH_SOCK=$fixture/ssh-agent.sock" --ssh --dbus -- test env
-cmp -s "$fixture/forwarding-args" "$FAKE_DOCKER_ARGS_FILE" || fail 'forwarding switches differ from environment opt-ins'
 echo 'PASS: --ssh and --dbus combine and override environment opt-outs'
 
 make_repo "$repo"

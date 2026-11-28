@@ -1,21 +1,11 @@
 #!/usr/bin/env bash
 set -e
-
-# --mount is parsed as CSV: quote each field, doubling any '"'
-bind() { printf 'type=bind,"src=%s","dst=%s"' "${1//\"/\"\"}" "${2//\"/\"\"}"; }
+hook="$(realpath -- "$0")"
+# shellcheck source=libexec/dockersand/agent.bash
+source "${hook%/*/*}/agent.bash"
 
 # --mount needs the source to exist
 [[ -e "$HOME/.claude.json" ]] || touch "$HOME/.claude.json"
-mkdir -p "$HOME/.claude" "$HOME/.agents"
-
-printf '%s\n' \
-  --mount "$(bind "$HOME/.claude.json" /home/work/.claude.json)" \
-  --mount "$(bind "$HOME/.claude" /home/work/.claude)" \
-  --mount "$(bind "$HOME/.agents" /home/work/.agents)"
-
-# Stdin on a terminal, or when it's piped in, such as a prompt for a headless
-# mode. Not when only stdin is a terminal, as in claude -p ... | jq: headless
-# modes would wait for keystrokes, arriving as piped input.
-if [[ "${DOCKERSAND_TTY:-}" == 1 || ! -t 0 ]]; then printf '%s\n' -i; fi
-# A terminal only on one, so piped output stays free of \r and stderr
-if [[ "${DOCKERSAND_TTY:-}" == 1 ]]; then printf '%s\n' -t; fi
+home_mount .claude.json
+mount_dirs .claude .agents
+agent_stdio

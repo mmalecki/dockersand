@@ -8,7 +8,7 @@ install_fake_docker
 make_repo "$repo"
 
 # Every file make install installs, by its path under the prefix
-expected=(bin/dockersand)
+expected=(bin/dockersand libexec/dockersand/agent.bash)
 for file in "$src"/libexec/dockersand/hooks/*; do
   expected+=("libexec/dockersand/hooks/${file##*/}")
 done
@@ -22,7 +22,7 @@ assert_installed() {
   local path mode
   for path in "${expected[@]}"; do
     mode=755
-    [[ "$path" != share/* ]] || mode=644
+    [[ "$path" != share/* && "$path" != *.bash ]] || mode=644
     [[ -f "$1/$path" ]] || fail "$path not installed in $1"
     cmp -s "$src/${path#share/dockersand/}" "$1/$path" || fail "$path installed with different contents"
     [[ "$(stat -c %a "$1/$path")" == "$mode" ]] || fail "$path installed with mode $(stat -c %a "$1/$path"), not $mode"

@@ -233,9 +233,7 @@ test_invalid_copies_rejected() {
 # Like --ephemeral-tmp: mount mode has what it asks for already
 test_cp_does_nothing_in_mount_mode() {
   run_sandbox
-  cp "$FAKE_DOCKER_ARGS_FILE" "$fixture/mount-args"
-  run_sandbox --cp .env --cp tracked/.env test env
-  cmp -s "$fixture/mount-args" "$FAKE_DOCKER_ARGS_FILE" || fail '--cp changed a mount mode launch'
+  expect_same_launch --cp .env --cp tracked/.env test env
   echo 'PASS: --cp launches mount mode as it would without it'
 }
 
@@ -245,10 +243,8 @@ test_ephemeral_tmp_skips_session_tmp() {
   run_sandbox DOCKERSAND_GIT_STRATEGY=clone DOCKERSAND_SESSION=identity DOCKERSAND_EPHEMERAL_TMP=1
   assert_no_arg "type=bind,\"src=$session_dir/tmp\",\"dst=/tmp\""
   assert_arg "type=bind,\"src=$session_dir/repos\",\"dst=/home/work/repos\""
-  cp "$FAKE_DOCKER_ARGS_FILE" "$fixture/ephemeral-tmp-args"
   # Empty selects the default strategy
-  run_sandbox DOCKERSAND_GIT_STRATEGY= DOCKERSAND_EPHEMERAL_TMP=0 --session identity --ephemeral-tmp test env
-  cmp -s "$fixture/ephemeral-tmp-args" "$FAKE_DOCKER_ARGS_FILE" || fail '--ephemeral-tmp differs from DOCKERSAND_EPHEMERAL_TMP=1'
+  expect_same_launch DOCKERSAND_GIT_STRATEGY= DOCKERSAND_EPHEMERAL_TMP=0 --session identity --ephemeral-tmp test env
   [[ -e "$session_dir/tmp/scratch" ]] || fail 'an ephemeral run removed the saved /tmp'
   run_sandbox
   assert_no_arg_matching '*"dst=/tmp"*'
@@ -259,9 +255,7 @@ test_ephemeral_tmp_skips_session_tmp() {
 }
 
 test_session_switch_resumes_clone() {
-  cp "$FAKE_DOCKER_ARGS_FILE" "$fixture/session-args"
-  run_sandbox DOCKERSAND_SESSION=ignored --session identity --git-strategy clone -- test env
-  cmp -s "$fixture/session-args" "$FAKE_DOCKER_ARGS_FILE" || fail '--session did not resume the environment-selected session'
+  expect_same_launch DOCKERSAND_SESSION=ignored --session identity --git-strategy clone -- test env
   echo 'PASS: --session overrides the environment and resumes the same clone'
 }
 
@@ -310,10 +304,8 @@ test_entrypoint_and_host_gateway_switches() {
   assert_arg --entrypoint
   assert_arg '/path with spaces/bash'
   assert_arg host.internal:host-gateway
-  cp "$FAKE_DOCKER_ARGS_FILE" "$fixture/value-args"
-  run_sandbox DOCKERSAND_ENTRYPOINT=ignored DOCKERSAND_HOST_GATEWAY=ignored \
+  expect_same_launch DOCKERSAND_ENTRYPOINT=ignored DOCKERSAND_HOST_GATEWAY=ignored \
     --git-strategy mount --entrypoint '/path with spaces/bash' --host-gateway host.internal test env
-  cmp -s "$fixture/value-args" "$FAKE_DOCKER_ARGS_FILE" || fail 'valued switches differ from environment settings'
   run_sandbox DOCKERSAND_ENTRYPOINT=ignored DOCKERSAND_HOST_GATEWAY=ignored --entrypoint '' --host-gateway '' test env
   assert_no_arg --entrypoint
   assert_no_arg --add-host
@@ -373,9 +365,7 @@ test_egress_switch_needs_running_proxy() {
   assert_arg dockersand-internal
   assert_arg HTTP_PROXY=http://172.30.0.2:3128
   assert_no_arg --add-host
-  cp "$FAKE_DOCKER_ARGS_FILE" "$fixture/egress-args"
-  run_sandbox DOCKERSAND_EGRESS=0 FAKE_EGRESS_PROXY=1 --egress test env
-  cmp -s "$fixture/egress-args" "$FAKE_DOCKER_ARGS_FILE" || fail '--egress differs from DOCKERSAND_EGRESS=1'
+  expect_same_launch DOCKERSAND_EGRESS=0 FAKE_EGRESS_PROXY=1 --egress test env
   expect_rejected run --egress test
   echo 'PASS: --egress matches the environment opt-in and requires a running proxy'
 }
@@ -402,10 +392,8 @@ test_opt_in_values() {
   run_sandbox DOCKERSAND_EGRESS=true FAKE_EGRESS_PROXY=1
   cmp -s "$fixture/on-args" "$FAKE_DOCKER_ARGS_FILE" || fail 'true differs from 1'
   run_sandbox
-  cp "$FAKE_DOCKER_ARGS_FILE" "$fixture/off-args"
   for value in '' 0 false; do
-    run_sandbox "DOCKERSAND_EGRESS=$value" "DOCKERSAND_DIND=$value" "DOCKERSAND_SSH=$value" FAKE_EGRESS_PROXY=1
-    cmp -s "$fixture/off-args" "$FAKE_DOCKER_ARGS_FILE" || fail "'$value' is not off"
+    expect_same_launch "DOCKERSAND_EGRESS=$value" "DOCKERSAND_DIND=$value" "DOCKERSAND_SSH=$value" FAKE_EGRESS_PROXY=1
   done
   for var in DIND DBUS GCLOUD GH SSH EGRESS EPHEMERAL_TMP; do
     for value in yes TRUE 2 ' 1'; do
@@ -662,6 +650,34 @@ run_agent_hook() {
   fi
 }
 
+# Fails unless bundled hook $1, with a fresh HOME holding CSV metacharacters,
+# creates and mounts exactly the paths $2..., in order, and prints nothing else
+check_agent_mounts() {
+  local hook="$1" home="$fixture/$1 home:,\"" path out
+  local -a expected=()
+  shift
+  mkdir -p "$home"
+  out="$(HOME="$home" DOCKERSAND_TTY=0 "$src/libexec/dockersand/hooks/$hook" </dev/null)"
+  for path in "$@"; do
+    if [[ "$path" == .claude.json ]]; then
+      [[ -f "$home/$path" ]] || fail "$hook did not create file $path"
+    else
+      [[ -d "$home/$path" ]] || fail "$hook did not create directory $path"
+    fi
+    expected+=(--mount "type=bind,\"src=${home//\"/\"\"}/$path\",\"dst=/home/work/$path\"")
+  done
+  [[ "$hook" != pi ]] || expected+=(-e PARALLEL_API_KEY)
+  [[ "$out" == "$(printf '%s\n' "${expected[@]}" -i)" ]] || fail "unexpected $hook arguments: $out"
+}
+
+test_agent_hooks_mount_their_config() {
+  check_agent_mounts claude .claude.json .claude .agents
+  check_agent_mounts codex .codex .agents
+  check_agent_mounts opencode .config/opencode .local/share/opencode .local/state/opencode
+  check_agent_mounts pi .pi .agents
+  echo 'PASS: bundled agent hooks create and mount their configuration, quoted'
+}
+
 test_agent_hooks_follow_stdin_and_terminal() {
   local hook spec tty stdin_tty want flag
   for hook in claude codex opencode pi; do
@@ -741,6 +757,7 @@ test_linked_worktree_identity() {
 }
 
 test_dind_permissions() {
+  local setting options argv
   run_sandbox DOCKERSAND_DIND=1
   assert_arg --runtime=runc
   assert_arg --init
@@ -754,16 +771,10 @@ test_dind_permissions() {
   assert_no_arg no-new-privileges
   assert_no_arg --privileged
   echo 'PASS: opt-in rootless Docker permissions'
-}
-
-test_dind_switch_matches_environment() {
-  local setting options argv
-  cp "$FAKE_DOCKER_ARGS_FILE" "$fixture/dind-args"
   for setting in '' 0 1; do
     for options in '--dind' '--dind --' '--dind --dind'; do
       read -ra argv <<<"$options"
-      run_sandbox "DOCKERSAND_DIND=$setting" "${argv[@]}" test env
-      cmp -s "$fixture/dind-args" "$FAKE_DOCKER_ARGS_FILE" || fail '--dind differs from DOCKERSAND_DIND=1'
+      expect_same_launch "DOCKERSAND_DIND=$setting" "${argv[@]}" test env
     done
   done
   echo 'PASS: --dind matches the environment opt-in and overrides DOCKERSAND_DIND=0'
@@ -878,12 +889,8 @@ test_gh_token_forwarding_is_opt_in() {
   assert_no_arg_matching '*gho_fake*'
   [[ "$(<"$FAKE_DOCKER_ARGS_FILE.gh-token")" == gho_fake ]] || fail 'gh token not passed to docker'
   echo 'PASS: opt-in gh token forwarding'
-}
 
-test_gh_switch_matches_environment() {
-  cp "$FAKE_DOCKER_ARGS_FILE" "$fixture/gh-args"
-  run_sandbox DOCKERSAND_GH=0 --gh test env
-  cmp -s "$fixture/gh-args" "$FAKE_DOCKER_ARGS_FILE" || fail '--gh differs from DOCKERSAND_GH=1'
+  expect_same_launch DOCKERSAND_GH=0 --gh test env
   [[ "$(<"$FAKE_DOCKER_ARGS_FILE.gh-token")" == gho_fake ]] || fail '--gh did not pass the token to Docker'
   echo 'PASS: --gh matches the environment opt-in and overrides DOCKERSAND_GH=0'
 }
@@ -947,12 +954,8 @@ test_ssh_mounts_quoted_and_known_hosts_read_only() {
   assert_arg "type=bind,\"src=$fixture/ssh:agent.sock\",\"dst=/run/dockersand/ssh-agent.sock\""
   assert_arg "type=bind,\"src=$fixture/home/.ssh/known_hosts\",\"dst=/home/work/.ssh/known_hosts\",readonly"
   echo 'PASS: SSH mounts are quoted and known_hosts is read-only'
-}
 
-test_ssh_switch_matches_environment() {
-  cp "$FAKE_DOCKER_ARGS_FILE" "$fixture/ssh-args"
-  run_sandbox DOCKERSAND_SSH=0 "HOME=$fixture/home" "SSH_AUTH_SOCK=$fixture/ssh:agent.sock" --ssh test env
-  cmp -s "$fixture/ssh-args" "$FAKE_DOCKER_ARGS_FILE" || fail '--ssh differs from DOCKERSAND_SSH=1'
+  expect_same_launch DOCKERSAND_SSH=0 "HOME=$fixture/home" "SSH_AUTH_SOCK=$fixture/ssh:agent.sock" --ssh test env
   echo 'PASS: --ssh matches the environment opt-in and overrides DOCKERSAND_SSH=0'
 }
 
@@ -1024,6 +1027,7 @@ test_relative_config_home_is_ignored
 test_hook_command_prints_a_hooks_arguments
 test_bundled_hooks_found_through_a_symlink
 test_hooks_learn_whether_on_a_terminal
+test_agent_hooks_mount_their_config
 test_agent_hooks_follow_stdin_and_terminal
 test_option_like_app_names_rejected
 test_environment_identity_without_timestamps
@@ -1032,7 +1036,6 @@ test_author_and_committer_config
 test_conditional_include_identity
 test_linked_worktree_identity
 test_dind_permissions
-test_dind_switch_matches_environment
 test_switches_after_app_pass_through
 test_gcloud_token_forwarding_is_opt_in
 test_gcloud_token_refreshes_while_running
@@ -1041,13 +1044,11 @@ test_gcloud_token_deleted_on_quit
 test_gcloud_token_deleted_when_unreaped
 test_gcloud_token_failure_prevents_launch
 test_gh_token_forwarding_is_opt_in
-test_gh_switch_matches_environment
 test_gh_token_failure_prevents_launch
 test_missing_identity_allows_launch
 test_identity_outside_git_repository
 test_mount_quotes_odd_project_directory
 test_clone_quotes_odd_state_directory
 test_ssh_mounts_quoted_and_known_hosts_read_only
-test_ssh_switch_matches_environment
 test_env_switches_follow_hook_and_launcher_variables
 test_invalid_env_rejected
