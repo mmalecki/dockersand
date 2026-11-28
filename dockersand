@@ -295,15 +295,18 @@ prepare_clone() {
   fi
 }
 
-# dockersand-args-<app> prints one docker arg per line
+# dockersand-args-<app> prints one docker arg per line. DOCKERSAND_TTY tells
+# it whether dockersand runs on a terminal (1) or not (0), as the hook can't
+# check: its stdout is captured. Interactive apps add -t only on a terminal.
 run_hook() {
-  local out
+  local out tty=0
   local -a hook_args
+  [[ ! -t 0 || ! -t 1 ]] || tty=1
   # command -v searches PATH only for names without a slash; with one it
   # resolves against PWD, so a repo could plant a hook for e.g.
   # ghcr.io/acme/tool
   if [[ "$app" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] && command -v "dockersand-args-$app" >/dev/null; then
-    out="$("dockersand-args-$app")"
+    out="$(DOCKERSAND_TTY="$tty" "dockersand-args-$app")"
     if [[ -n "$out" ]]; then
       mapfile -t hook_args <<<"$out"
       sandbox_args+=("${hook_args[@]}")
@@ -549,6 +552,8 @@ run options:
   --host-gateway <name>  Name the host; empty disables (DOCKERSAND_HOST_GATEWAY)
   -p, --publish <spec>   Publish a port, on 127.0.0.1 by default (DOCKERSAND_PUBLISH)
   -e, --env <var[=val]>  Set a variable; a bare name forwards the host's value
+  -i, --interactive      Keep stdin open, as with docker run -i
+  -t, --tty              Allocate a pseudo-TTY, as with docker run -t (-it for both)
   --dind                 Enable nested Docker (DOCKERSAND_DIND=1)
   --dbus                 Forward the session bus (DOCKERSAND_DBUS=1)
   --gcloud               Forward a Google Cloud token (DOCKERSAND_GCLOUD=1)
@@ -567,8 +572,9 @@ need_value() {
 
 # Launches the sandbox: everything after the app passes through to the image
 run_app() {
-  local work_dir var default_strategy=mount publish_set=0
-  local -a env_vars=()
+  local work_dir default_strategy=mount publish_set=0
+  # docker run arguments given on the command line
+  local -a user_args=()
 
   while (( $# )); do
     case "$1" in
@@ -604,9 +610,13 @@ run_app() {
         # Docker fails on an empty name only after a session is made, and
         # would take a mistyped option such as -e -p as a variable
         [[ "$2" =~ ^[^=-] ]] || die "invalid environment variable: $2 (expected NAME[=VALUE])"
-        env_vars+=("$2")
+        user_args+=(-e "$2")
         shift 2
         ;;
+      # Like docker run, no stdin or terminal unless asked for
+      -i | --interactive) user_args+=(-i); shift ;;
+      -t | --tty) user_args+=(-t); shift ;;
+      -it | -ti) user_args+=(-i -t); shift ;;
       --) shift; break ;;
       *) break ;;
     esac
@@ -655,21 +665,16 @@ run_app() {
   if opted_in DOCKERSAND_DBUS; then forward_dbus; fi
   forward_git_identity
   network_args
-  # Last, so that they override the variables set above. Docker reads a bare
+  # Last, so that -e overrides the variables set above. Docker reads a bare
   # name's value from its own environment, which keeps it out of the argv.
-  for var in "${env_vars[@]}"; do
-    sandbox_args+=(-e "$var")
-  done
+  sandbox_args+=("${user_args[@]}")
   # DOCKERSAND_ENTRYPOINT overrides the image's default entrypoint
   if [[ -n "${DOCKERSAND_ENTRYPOINT:-}" ]]; then
     sandbox_args+=(--entrypoint "$DOCKERSAND_ENTRYPOINT")
   fi
-  if [[ -t 0 && -t 1 ]]; then
-    sandbox_args+=(-t)
-  fi
 
   # --init: PID 1 is otherwise the agent, which doesn't reap orphaned children
-  exec docker run --rm --init -i \
+  exec docker run --rm --init \
     --mount "$(bind_mount "$mount_src" "$mount_dst")" \
     -w "$work_dir/$subdir" \
     "${sandbox_args[@]}" \

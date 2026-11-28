@@ -14,3 +14,8 @@ printf '%s\n' \
   --mount "$(bind "$HOME/.config/opencode" /home/work/.config/opencode)" \
   --mount "$(bind "$HOME/.local/share/opencode" /home/work/.local/share/opencode)" \
   --mount "$(bind "$HOME/.local/state/opencode" /home/work/.local/state/opencode)"
+
+# Stdin always, for prompts piped to headless modes. A terminal only when
+# dockersand runs on one, so their piped output stays free of \r and stderr.
+printf '%s\n' -i
+if [[ "${DOCKERSAND_TTY:-}" == 1 ]]; then printf '%s\n' -t; fi

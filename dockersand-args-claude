@@ -12,3 +12,8 @@ printf '%s\n' \
   --mount "$(bind "$HOME/.claude.json" /home/work/.claude.json)" \
   --mount "$(bind "$HOME/.claude" /home/work/.claude)" \
   --mount "$(bind "$HOME/.agents" /home/work/.agents)"
+
+# Stdin always, for prompts piped to headless modes. A terminal only when
+# dockersand runs on one, so their piped output stays free of \r and stderr.
+printf '%s\n' -i
+if [[ "${DOCKERSAND_TTY:-}" == 1 ]]; then printf '%s\n' -t; fi

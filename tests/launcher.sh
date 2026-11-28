@@ -202,6 +202,20 @@ test_entrypoint_and_host_gateway_switches() {
   echo 'PASS: entrypoint and host gateway switches override environment values, including empty values'
 }
 
+# Like docker run: no stdin or terminal unless asked for
+test_stdin_and_tty_only_on_request() {
+  local spec want flag argv
+  for spec in ':' '-i:-i' '--interactive:-i' '-t:-t' '--tty:-t' '-it:-i -t' '-ti:-i -t' '-t -i:-i -t'; do
+    read -ra argv <<<"${spec%%:*}"
+    want=" ${spec#*:} "
+    run_sandbox "${argv[@]}" test env
+    for flag in -i -t; do
+      if [[ "$want" == *" $flag "* ]]; then assert_arg "$flag"; else assert_no_arg "$flag"; fi
+    done
+  done
+  echo 'PASS: -i, -t and -it add stdin and a terminal only when given'
+}
+
 test_published_ports_default_to_loopback() {
   local expected
   run_sandbox
@@ -337,6 +351,44 @@ test_path_hooks_run_for_bare_apps() {
   echo 'PASS: PATH hooks run for bare app names'
 }
 
+# Hooks can't see the terminal, as their stdout is captured, so they're told
+test_hooks_learn_whether_on_a_terminal() {
+  printf '#!/usr/bin/env bash\nprintf "%%s\\n" -e "HOOK_TTY=$DOCKERSAND_TTY"\n' >"$fixture/bin/dockersand-args-test"
+  chmod +x "$fixture/bin/dockersand-args-test"
+  # The launcher's own check, not an inherited value
+  run_sandbox DOCKERSAND_TTY=1
+  assert_arg HOOK_TTY=0
+  # script runs the launcher on a terminal, for stdin and stdout
+  rm -f "$FAKE_DOCKER_ARGS_FILE"
+  (cd "$repo" && DOCKERSAND_GIT_STRATEGY=mount LAUNCHER="$launcher" ERR="$fixture/stderr" \
+    script -qec '"$LAUNCHER" run test env 2>"$ERR"' /dev/null) </dev/null >/dev/null ||
+    { cat "$fixture/stderr" >&2; fail 'launcher failed on a terminal'; }
+  rm -f "$fixture/bin/dockersand-args-test"
+  mapfile -d '' -t args <"$FAKE_DOCKER_ARGS_FILE"
+  assert_arg HOOK_TTY=1
+  # The hook decides; the launcher adds neither by itself
+  assert_no_arg -i
+  assert_no_arg -t
+  echo 'PASS: hooks get DOCKERSAND_TTY=1 on a terminal and 0 otherwise, and the launcher adds no -i or -t'
+}
+
+test_agent_hooks_keep_stdin_and_follow_terminal() {
+  local hook tty out
+  mkdir -p "$fixture/hook-home"
+  for hook in claude codex opencode pi; do
+    for tty in 0 1; do
+      out="$(HOME="$fixture/hook-home" DOCKERSAND_TTY="$tty" "${launcher%/*}/dockersand-args-$hook")"
+      grep -qx -- -i <<<"$out" || fail "dockersand-args-$hook did not keep stdin open"
+      if grep -qx -- -t <<<"$out"; then
+        (( tty )) || fail "dockersand-args-$hook added a terminal without one"
+      else
+        (( ! tty )) || fail "dockersand-args-$hook added no terminal on one"
+      fi
+    done
+  done
+  echo 'PASS: bundled agent hooks keep stdin open, and add -t only on a terminal'
+}
+
 test_option_like_app_names_rejected() {
   local bad argv
   for bad in "--privileged alpine" "-- --privileged alpine" "--dind --privileged alpine" "-- --dind alpine"; do
@@ -426,7 +478,7 @@ test_dind_switch_matches_environment() {
 
 test_switches_after_app_pass_through() {
   local app_args i
-  app_args=(--dind --dbus --gcloud --gh --ssh --egress --ephemeral-tmp --session 'two words' --git-strategy mount --entrypoint /bin/bash --host-gateway '' -p 80 -e FOO=bar)
+  app_args=(--dind --dbus --gcloud --gh --ssh --egress --ephemeral-tmp --session 'two words' --git-strategy mount --entrypoint /bin/bash --host-gateway '' -p 80 -e FOO=bar -i -t -it)
   run_sandbox test "${app_args[@]}"
   assert_arg --runtime=runsc
   assert_no_arg DOCKERSAND_DIND=1
@@ -438,6 +490,8 @@ test_switches_after_app_pass_through() {
   # Docker's own arguments, before the app's
   args=("${args[@]:0:${#args[@]} - ${#app_args[@]}}")
   assert_no_arg FOO=bar
+  assert_no_arg -i
+  assert_no_arg -t
   echo 'PASS: switches after the app are passed through without enabling integrations'
 }
 
@@ -653,6 +707,7 @@ test_clone_holds_only_committed_history
 test_invalid_sessions_rejected
 test_valued_switches_need_values
 test_entrypoint_and_host_gateway_switches
+test_stdin_and_tty_only_on_request
 test_published_ports_default_to_loopback
 test_publish_switches_override_environment
 test_invalid_ports_rejected
@@ -663,6 +718,8 @@ test_run_passes_subcommand_names_through
 test_bare_apps_and_unknown_subcommands_print_usage
 test_registry_path_images_skip_repo_hooks
 test_path_hooks_run_for_bare_apps
+test_hooks_learn_whether_on_a_terminal
+test_agent_hooks_keep_stdin_and_follow_terminal
 test_option_like_app_names_rejected
 test_environment_identity_without_timestamps
 test_partial_environment_identity_falls_back_to_config

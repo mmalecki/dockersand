@@ -11,3 +11,8 @@ printf '%s\n' \
   --mount "$(bind "$HOME/.pi" /home/work/.pi)" \
   --mount "$(bind "$HOME/.agents" /home/work/.agents)" \
   -e PARALLEL_API_KEY
+
+# Stdin always, for prompts piped to headless modes. A terminal only when
+# dockersand runs on one, so their piped output stays free of \r and stderr.
+printf '%s\n' -i
+if [[ "${DOCKERSAND_TTY:-}" == 1 ]]; then printf '%s\n' -t; fi
