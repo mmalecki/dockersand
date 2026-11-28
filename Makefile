@@ -8,10 +8,10 @@ PREFIX ?= /usr/local
 all:
 
 install:
-	install -d "$(DESTDIR)$(PREFIX)/bin" "$(DESTDIR)$(PREFIX)/libexec/dockersand" \
+	install -d "$(DESTDIR)$(PREFIX)/bin" "$(DESTDIR)$(PREFIX)/libexec/dockersand/hooks" \
 		"$(DESTDIR)$(PREFIX)/share/dockersand/dockerfiles" "$(DESTDIR)$(PREFIX)/share/dockersand/egress-proxy"
 	install -m 755 bin/dockersand "$(DESTDIR)$(PREFIX)/bin/dockersand"
-	install -m 755 libexec/dockersand/dockersand-args-* "$(DESTDIR)$(PREFIX)/libexec/dockersand"
+	install -m 755 libexec/dockersand/hooks/* "$(DESTDIR)$(PREFIX)/libexec/dockersand/hooks"
 	for file in dockerfiles/* egress-proxy/*; do \
 		if [ -x "$$file" ]; then mode=755; else mode=644; fi; \
 		install -m "$$mode" "$$file" "$(DESTDIR)$(PREFIX)/share/dockersand/$$file" || exit 1; \

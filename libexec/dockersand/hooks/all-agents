@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+set -e
+
+dockersand hook claude
+dockersand hook opencode
+dockersand hook codex
+dockersand hook pi

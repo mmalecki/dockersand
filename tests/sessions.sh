@@ -48,7 +48,7 @@ case "$4" in
 esac
 EOF
 # Listing must not invoke Git, hooks, or authentication integrations.
-for executable in "$fixture/bin/"{git,gcloud,gh} "$user_hooks/dockersand-args-sessions"; do
+for executable in "$fixture/bin/"{git,gcloud,gh} "$user_hooks/sessions"; do
   cat >"$executable" <<'EOF'
 #!/usr/bin/env bash
 touch "$MOCK_DOCKER_ROOT/unexpected-launch-setup"

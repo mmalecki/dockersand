@@ -15,8 +15,8 @@ chmod +x "$copy/dockerfiles/docker-rootless.sh"
 
 # Every file make install installs, by its path under the prefix
 expected=(bin/dockersand)
-for file in "$copy"/libexec/dockersand/*; do
-  expected+=("libexec/dockersand/${file##*/}")
+for file in "$copy"/libexec/dockersand/hooks/*; do
+  expected+=("libexec/dockersand/hooks/${file##*/}")
 done
 for file in "$copy"/dockerfiles/* "$copy"/egress-proxy/*; do
   expected+=("share/dockersand/${file#"$copy"/}")
@@ -61,9 +61,9 @@ launcher="$prefix/bin/dockersand"
 run_sandbox "HOME=$fixture/home" claude
 assert_arg "type=bind,\"src=$fixture/home/.claude\",\"dst=/home/work/.claude\""
 # And no other copy of the hook: without the installed one, none runs
-chmod -x "$prefix/libexec/dockersand/dockersand-args-claude"
+chmod -x "$prefix/libexec/dockersand/hooks/claude"
 run_sandbox "HOME=$fixture/home" claude
-chmod +x "$prefix/libexec/dockersand/dockersand-args-claude"
+chmod +x "$prefix/libexec/dockersand/hooks/claude"
 assert_no_arg_matching '*"dst=/home/work/.claude"*'
 echo 'PASS: the installed launcher runs the bundled hooks installed with it'
 

@@ -28,7 +28,7 @@ sudo make install
 ```
 
 That installs `dockersand` in `<prefix>/bin`, which needs to be on your `PATH`, its bundled hooks in
-`<prefix>/libexec/dockersand`, and the example Dockerfiles and the egress proxy setup in `<prefix>/share/dockersand`.
+`<prefix>/libexec/dockersand/hooks`, and the example Dockerfiles and the egress proxy setup in `<prefix>/share/dockersand`.
 `make uninstall`, with the same `PREFIX`, removes them. `DESTDIR` stages an install, for packaging.
 
 To run dockersand straight from a checkout instead, symlink `bin/dockersand` into a directory on your `PATH`:
@@ -40,7 +40,7 @@ ln -s "$PWD/bin/dockersand" "$HOME/.local/bin/"
 Either way, dockersand finds its other files relative to where `bin/dockersand` really is, following symlinks.
 
 You will also need to build and tag the images you would like to use. The example `Dockerfile`s in `dockerfiles/` are
-`claude`, `codex`, `opencode`, `bash`, `chromium`, and a base image for them all: `agents`. To build the full suite,
+`claude`, `codex`, `opencode`, `pi`, `all-agents`, `bash`, `chromium`, and a base image for them all: `agents`. To build the full suite,
 from a checkout or `<prefix>/share/dockersand`:
 
 ```sh
@@ -49,6 +49,8 @@ docker build -t bash -f dockerfiles/Dockerfile.bash .
 docker build -t claude -f dockerfiles/Dockerfile.claude .
 docker build -t codex -f dockerfiles/Dockerfile.codex .
 docker build -t opencode -f dockerfiles/Dockerfile.opencode .
+docker build -t pi -f dockerfiles/Dockerfile.pi .
+docker build -t all-agents -f dockerfiles/Dockerfile.all-agents .
 docker build -t chromium -f dockerfiles/Dockerfile.chromium .
 ```
 
@@ -106,40 +108,41 @@ If you've built the base images, running `dockersand run -it bash` will get you 
 
 ### Per-app hooks
 
-`dockersand-args-*` executables are per-app hooks. They are used to pass additional arguments to Docker, allowing
+Per-app hooks are executables named after the app. They are used to pass additional arguments to Docker, allowing
 mounting application-specific configuration directories (such as `~/.config/opencode`). A hook prints one argument per
 line.
 
 For an app, dockersand runs the first of these that exists and is executable:
 
-1. `~/.config/dockersand/hooks/dockersand-args-<app>` (or under `$XDG_CONFIG_HOME`, if set): your own hooks
-2. `<prefix>/libexec/dockersand/dockersand-args-<app>`, or `libexec/dockersand` in a checkout: the bundled hooks,
+1. `~/.config/dockersand/hooks/<app>` (or under `$XDG_CONFIG_HOME`, if set): your own hooks
+2. `<prefix>/libexec/dockersand/hooks/<app>`, or `libexec/dockersand/hooks` in a checkout: the bundled hooks,
    for `claude`, `codex`, `opencode`, `pi` and `all-agents`
 
-So a hook of yours replaces the bundled one of the same name, and only one hook runs. Hooks on your `PATH` don't run.
+So a hook of yours replaces the bundled one of the same name, and only one hook runs.
 
-Hooks go by the exact name you run, and only names without a tag or a `/` get one: `claude` gets
-`dockersand-args-claude`, but `claude:latest`, `ghcr.io/acme/claude` and images you build on `claude`, such as
-`myrepo-claude`, get no hook. A hook runs with your hook directory, then the bundled one, first on its `PATH`, so it can
-call other hooks by name, as `dockersand-args-all-agents` does. Yours come first there too: replace
-`dockersand-args-claude`, and `dockersand-args-all-agents` calls your replacement. To give an image of your own an app's hook, add an
-executable named after the image to your hook directory that calls it. For example,
-`~/.config/dockersand/hooks/dockersand-args-myrepo-claude`:
+Hooks go by the exact name you run, and only names without a tag or a `/` get one: `claude` gets the `claude` hook,
+but `claude:latest`, `ghcr.io/acme/claude` and images you build on `claude`, such as `myrepo-claude`, get no hook.
+
+`dockersand hook <app>` prints what the app's hook does, which is also how a hook calls another, as the bundled
+`all-agents` does. To give an image of your own an app's hook, add a hook named after the image that calls it. For
+example, `~/.config/dockersand/hooks/myrepo-claude`:
 
 ```sh
 #!/usr/bin/env bash
-exec dockersand-args-claude
+exec dockersand hook claude
 ```
 
-To add to a bundled hook instead of replacing it, call it by its path from your hook of the same name; by name, your
-hook would call itself. Hooks run with `DOCKERSAND_BUNDLED_HOOKS` set to the bundled hook directory. For example,
-`~/.config/dockersand/hooks/dockersand-args-claude`:
+That runs your `claude` hook if you have one, and the bundled one otherwise. From your own hook for the same app,
+`dockersand hook <app>` is the bundled hook, so your hook can add to it rather than replace it. For example,
+`~/.config/dockersand/hooks/claude`:
 
 ```sh
 #!/usr/bin/env bash
-"$DOCKERSAND_BUNDLED_HOOKS/dockersand-args-claude"
+dockersand hook claude
 printf '%s\n' -e MY_VARIABLE=1
 ```
+
+In a hook, `dockersand` is always the launcher that ran it, whatever your `PATH` has.
 
 dockersand captures a hook's stdout, so the hook can't check whether dockersand's is a terminal. Instead, it runs with
 `DOCKERSAND_TTY=1` when dockersand's stdin and stdout are a terminal, and `DOCKERSAND_TTY=0` otherwise. A hook for

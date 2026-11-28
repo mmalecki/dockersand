@@ -307,40 +307,62 @@ prepare_clone() {
   fi
 }
 
-# dockersand-args-<app> prints one docker arg per line. The user's hook
-# replaces a bundled one of the same name; only one runs. DOCKERSAND_TTY tells
-# it whether dockersand's stdin and stdout are a terminal (1) or not (0): the
-# hook can check its stdin, but its stdout is captured. Interactive apps add
-# -t only on a terminal.
-run_hook() {
-  local out dir hook tty=0
+# Prints the output of the hook for app $1, if it has one: one docker arg per
+# line. A hook is an executable named after the app; the user's replaces a
+# bundled one of the same name, and only one runs. With $2 non-empty, the
+# user's is passed over.
+#
+# DOCKERSAND_TTY tells the hook whether dockersand's stdin and stdout are a
+# terminal (1) or not (0): the hook can check its stdin, but its stdout is
+# captured. Interactive apps add -t only on a terminal. $3 is its value.
+#
+# Hooks call other hooks with `dockersand hook <app>`, so the launcher's
+# directory goes first on the hook's PATH, and nowhere else. A user hook runs
+# with DOCKERSAND_IN_USER_HOOK=<app>, for hook_command.
+print_hook() {
+  local dir hook in_user_hook="$1"
   local user_hooks="${XDG_CONFIG_HOME:-$HOME/.config}/dockersand/hooks"
-  local bundled_hooks="$prefix/libexec/dockersand"
-  local -a hook_args
-  [[ ! -t 0 || ! -t 1 ]] || tty=1
+  local bundled_hooks="$prefix/libexec/dockersand/hooks"
   # Only for names without a tag or a /: with a /, the hook's name would be a
   # path into subdirectories of the hook directories
-  [[ "$app" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || return 0
+  [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || return 0
   for dir in "$user_hooks" "$bundled_hooks"; do
-    hook="$dir/dockersand-args-$app"
+    if [[ "$dir" == "$user_hooks" && -n "$2" ]]; then continue; fi
+    [[ "$dir" == "$user_hooks" ]] || in_user_hook=""
+    hook="$dir/$1"
     [[ -f "$hook" ]] || continue
     if [[ ! -x "$hook" ]]; then
       echo "ignoring hook $hook: not executable" >&2
       continue
     fi
-    # The hook directories go first on the hook's PATH, so that it can call
-    # other hooks by name; not on the launcher's or Docker's. The user's come
-    # first there too, so that a replaced hook is replaced for hooks calling
-    # it as well. DOCKERSAND_BUNDLED_HOOKS is for a user hook that adds to the
-    # bundled one of its own name, which by name would be itself.
-    out="$(PATH="$user_hooks:$bundled_hooks:$PATH" DOCKERSAND_BUNDLED_HOOKS="$bundled_hooks" \
-      DOCKERSAND_TTY="$tty" "$hook")"
-    if [[ -n "$out" ]]; then
-      mapfile -t hook_args <<<"$out"
-      sandbox_args+=("${hook_args[@]}")
-    fi
-    return 0
+    PATH="$prefix/bin:$PATH" DOCKERSAND_IN_USER_HOOK="$in_user_hook" DOCKERSAND_TTY="$3" "$hook"
+    return
   done
+}
+
+run_hook() {
+  local out tty=0
+  local -a hook_args
+  [[ ! -t 0 || ! -t 1 ]] || tty=1
+  out="$(print_hook "$app" "" "$tty")"
+  if [[ -n "$out" ]]; then
+    mapfile -t hook_args <<<"$out"
+    sandbox_args+=("${hook_args[@]}")
+  fi
+}
+
+# dockersand hook <app>: what the app's hook prints. Called from a hook, it
+# passes on that hook's DOCKERSAND_TTY, since its own stdout is the hook's.
+# From the user's hook for the same app, it is the bundled hook, so that a
+# user hook can add to the bundled one rather than call itself.
+hook_command() {
+  local tty="${DOCKERSAND_TTY:-}" skip_user=""
+  if [[ "$tty" != [01] ]]; then
+    tty=0
+    [[ ! -t 0 || ! -t 1 ]] || tty=1
+  fi
+  [[ "${DOCKERSAND_IN_USER_HOOK:-}" != "$1" ]] || skip_user=1
+  print_hook "$1" "$skip_user" "$tty"
 }
 
 # Needs runsc configured with --host-uds=open to connect to host sockets
@@ -572,6 +594,7 @@ usage() {
   cat <<'EOF'
 usage: dockersand run [options] [--] <app> [args...]
        dockersand sessions list
+       dockersand hook <app>
 
 run options:
   --session <name>       Create or resume a clone session (DOCKERSAND_SESSION)
@@ -715,6 +738,12 @@ main() {
     run)
       shift
       run_app "$@"
+      ;;
+    hook)
+      if [[ $# == 2 ]]; then
+        hook_command "$2"
+        exit
+      fi
       ;;
     sessions)
       if [[ $# == 2 && "$2" == list ]]; then
