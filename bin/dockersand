@@ -317,10 +317,10 @@ prepare_clone() {
 # captured. Interactive apps add -t only on a terminal. $3 is its value.
 #
 # Hooks call other hooks with `dockersand hook <app>`, so the launcher's
-# directory goes first on the hook's PATH, and nowhere else. A user hook runs
+# directory goes first on the hook's PATH if need be, and nowhere else. A user hook runs
 # with DOCKERSAND_IN_USER_HOOK=<app>, for hook_command.
 print_hook() {
-  local dir hook in_user_hook="$1"
+  local dir hook in_user_hook="$1" hook_path="$PATH"
   local user_hooks="${XDG_CONFIG_HOME:-$HOME/.config}/dockersand/hooks"
   local bundled_hooks="$prefix/libexec/dockersand/hooks"
   # Only for names without a tag or a /: with a /, the hook's name would be a
@@ -335,7 +335,10 @@ print_hook() {
       echo "ignoring hook $hook: not executable" >&2
       continue
     fi
-    PATH="$prefix/bin:$PATH" DOCKERSAND_IN_USER_HOOK="$in_user_hook" DOCKERSAND_TTY="$3" "$hook"
+    # Unless dockersand on PATH is already this launcher: its directory in
+    # front could change which of the hook's other commands run
+    [[ "$(command -v dockersand)" -ef "$prefix/bin/dockersand" ]] || hook_path="$prefix/bin:$PATH"
+    PATH="$hook_path" DOCKERSAND_IN_USER_HOOK="$in_user_hook" DOCKERSAND_TTY="$3" "$hook"
     return
   done
 }

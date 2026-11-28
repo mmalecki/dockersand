@@ -121,11 +121,11 @@ For an app, dockersand runs the first of these that exists and is executable:
 So a hook of yours replaces the bundled one of the same name, and only one hook runs.
 
 Hooks go by the exact name you run, and only names without a tag or a `/` get one: `claude` gets the `claude` hook,
-but `claude:latest`, `ghcr.io/acme/claude` and images you build on `claude`, such as `myrepo-claude`, get no hook.
+but `claude:latest`, `ghcr.io/acme/claude` and images you build on `claude`, such as `my-claude`, get no hook.
 
 `dockersand hook <app>` prints what the app's hook does, which is also how a hook calls another, as the bundled
 `all-agents` does. To give an image of your own an app's hook, add a hook named after the image that calls it. For
-example, `~/.config/dockersand/hooks/myrepo-claude`:
+example, `~/.config/dockersand/hooks/my-claude`:
 
 ```sh
 #!/usr/bin/env bash

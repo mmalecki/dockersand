@@ -411,9 +411,9 @@ test_user_hooks_replace_bundled_ones() {
 # With `dockersand hook <app>`, which is this launcher whatever PATH has
 test_hooks_call_other_hooks() {
   local dir
-  write_hook "$user_hooks/myrepo-claude" 'exec dockersand hook claude'
+  write_hook "$user_hooks/my-claude" 'exec dockersand hook claude'
   write_hook "$fixture/bin/dockersand" 'printf "%s\n" -e PATH_LAUNCHER=1'
-  run_sandbox "HOME=$fixture/hook-home" myrepo-claude
+  run_sandbox "HOME=$fixture/hook-home" my-claude
   assert_arg "type=bind,\"src=$fixture/hook-home/.claude\",\"dst=/home/work/.claude\""
   assert_no_arg PATH_LAUNCHER=1
   # Only the hook gets the launcher's directory on its PATH
@@ -423,9 +423,15 @@ test_hooks_call_other_hooks() {
     assert_arg "type=bind,\"src=$fixture/hook-home/$dir\",\"dst=/home/work/$dir\""
   done
   rm "$fixture/bin/dockersand"
+  # With this launcher on PATH already, the hook's PATH is left as it is
+  ln -sr "$src/bin/dockersand" "$fixture/bin/dockersand"
+  write_hook "$user_hooks/test" 'printf "%s\n" -e "HOOK_PATH=$PATH"'
+  run_sandbox
+  rm "$fixture/bin/dockersand" "$user_hooks/test"
+  assert_arg "HOOK_PATH=$PATH"
   # A hook the user replaced is replaced for the hooks that call it too
   write_hook "$user_hooks/claude" 'printf "%s\n" -e USER_HOOK=1'
-  run_sandbox "HOME=$fixture/hook-home" myrepo-claude
+  run_sandbox "HOME=$fixture/hook-home" my-claude
   assert_arg USER_HOOK=1
   assert_no_arg_matching '*"dst=/home/work/.claude"*'
   run_sandbox "HOME=$fixture/hook-home" all-agents
@@ -435,7 +441,7 @@ test_hooks_call_other_hooks() {
   # From the user's hook for the same app, it is the bundled hook: the user's
   # adds to it. Also when another hook called the user's.
   write_hook "$user_hooks/claude" 'dockersand hook claude; printf "%s\n" -e USER_HOOK=1'
-  for dir in claude myrepo-claude; do
+  for dir in claude my-claude; do
     run_sandbox "HOME=$fixture/hook-home" "$dir"
     assert_arg USER_HOOK=1
     assert_arg "type=bind,\"src=$fixture/hook-home/.claude\",\"dst=/home/work/.claude\""
@@ -443,7 +449,7 @@ test_hooks_call_other_hooks() {
   # A caller's DOCKERSAND_IN_USER_HOOK doesn't make run pass over user hooks
   run_sandbox "HOME=$fixture/hook-home" DOCKERSAND_IN_USER_HOOK=claude claude
   assert_arg USER_HOOK=1
-  rm "$user_hooks/myrepo-claude"
+  rm "$user_hooks/my-claude"
   # One that isn't executable is ignored, with a warning
   chmod -x "$user_hooks/claude"
   run_sandbox "HOME=$fixture/hook-home" claude
