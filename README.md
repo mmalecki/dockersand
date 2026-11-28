@@ -57,6 +57,8 @@ and `0`, `false` or nothing for off; any other value is an error, rather than a 
 | `--host-gateway <name>` | `DOCKERSAND_HOST_GATEWAY=<name>` | Name the host; `''` disables the mapping |
 | `-p`, `--publish <spec>` | `DOCKERSAND_PUBLISH='<spec> ...'` | Publish a port, on `127.0.0.1` by default |
 | `-e`, `--env <name>[=<value>]` | — | Set a variable in the sandbox; a bare name forwards the host's value |
+| `-i`, `--interactive` | — | Keep stdin open, as with `docker run -i` |
+| `-t`, `--tty` | — | Allocate a terminal, as with `docker run -t`; `-it` gives both |
 | `--dind` | `DOCKERSAND_DIND=1` | Enable nested Docker |
 | `--dbus` | `DOCKERSAND_DBUS=1` | Forward the host session bus |
 | `--gcloud` | `DOCKERSAND_GCLOUD=1` | Forward a Google Cloud access token |
@@ -71,19 +73,34 @@ For example: `dockersand run --session feature --ssh --gh codex`.
 `GIT_AUTHOR_NAME`. A `NAME=VALUE` value is visible on the host in `docker run`'s arguments, so pass secrets as a bare
 name: `-e NAME` forwards `NAME` from your environment without putting its value on the command line.
 
-The easiest way to explore the environment (without building anything) is running `dockersand run alpine`.
-If you've built the base images, running `dockersand run bash` will get you the same environment the agent images run in.
+Like `docker run`, the sandbox gets your stdin only with `-i`, and a terminal only with `-t`. The bundled hooks for
+`claude`, `codex`, `opencode` and `pi` add both when you run them on a terminal. Otherwise they pass on stdin only
+if it's piped in. That way their headless modes, such as `claude -p '...' | jq`, get clean output, without carriage
+returns or stderr mixed in, and don't wait for input from your keyboard.
 
-### Per-repo image
-
-If you launch `dockersand` inside a git repository, it will first check for an image named `<repo-name>-<app>`,
-before falling back to `<app>`.
-This enables baking custom images per repository, including repository-specific tooling.
+The easiest way to explore the environment (without building anything) is running `dockersand run -it alpine`.
+If you've built the base images, running `dockersand run -it bash` will get you the same environment the agent images run in.
 
 ### Per-app hooks
 
 `dockersand-args-*` files are per-app hooks. They are used to pass additional arguments to Docker, allowing mounting
-application-specific configuration directories (such as `~/.config/opencode`).
+application-specific configuration directories (such as `~/.config/opencode`). A hook prints one argument per line.
+
+Hooks are found on your `PATH` by the exact name you run, and only for names without a tag or a `/`: `claude` gets
+`dockersand-args-claude`, but `claude:latest`, `ghcr.io/acme/claude` and images you build on `claude`, such as
+`myrepo-claude`, get no hook. To give an image of your own an app's hook, add an executable named after the image
+that calls it, as `dockersand-args-all-agents` does. For example, `dockersand-args-myrepo-claude`:
+
+```sh
+#!/usr/bin/env bash
+exec dockersand-args-claude
+```
+
+dockersand captures a hook's stdout, so the hook can't check whether dockersand's is a terminal. Instead, it runs with
+`DOCKERSAND_TTY=1` when dockersand's stdin and stdout are a terminal, and `DOCKERSAND_TTY=0` otherwise. A hook for
+an interactive app prints `-t` only when `DOCKERSAND_TTY=1`: Docker refuses to start with `-i` and `-t` when stdin
+isn't a terminal, and `-t` gives piped output carriage returns, with stderr mixed in. The bundled hooks print `-i`
+then too, or when their own stdin isn't a terminal, which they can check.
 
 The bundled hooks mount these directories read-write, so the sandbox can
 plant code that runs on the host the next time you use that app outside the sandbox (e.g. hooks in `~/.claude/settings.json`,
@@ -179,7 +196,7 @@ retain `runsc` and `no-new-privileges`. The host must support unprivileged user 
 `/dev/net/tun`, which is passed through for userspace networking.
 
 ```sh
-dockersand run --dind bash
+dockersand run --dind -it bash
 # Inside the sandbox:
 docker run --rm hello-world
 docker build -t my-solution .
@@ -197,7 +214,7 @@ unavailable without a user systemd session. Startup logs are at `/home/work/.doc
 `--entrypoint` overrides the image's default entrypoint. Any `[args...]` are passed to the new entrypoint:
 
 ```sh
-dockersand run --entrypoint /bin/bash <app> -l
+dockersand run -it --entrypoint /bin/bash <app> -l
 ```
 
 This is useful when debugging per-app hooks, environment setup, etc.
@@ -286,7 +303,7 @@ traces to Google.
 `--dbus` lets the sandbox use your host session bus:
 
 ```sh
-dockersand run --dbus bash
+dockersand run --dbus -it bash
 # Inside an agents-based image:
 notify-send "Agent finished" "The tests passed."
 secret-tool lookup service my-project account deploy
@@ -344,7 +361,8 @@ may be enlightening on the build-vs-buy conundrum.
 
 ## Tests
 
-Run `bash tests/launcher.sh` to check Git identity resolution and runtime selection without a Docker daemon.
+Run `bash tests/launcher.sh` to check Git identity resolution and runtime selection without a Docker daemon. It needs
+util-linux's `script`, to run the launcher on a terminal.
 Run `bash tests/remotes.sh` to check clone fetch/push URLs, host URL rewrites, and pushes to multiple local destinations.
 Run `bash tests/sessions.sh` to check session discovery, live status, and Docker failure handling using a mock Docker command.
 Run `bash tests/live.sh` to launch real sandboxes from a test image it builds from `tests/Dockerfile`: it checks what

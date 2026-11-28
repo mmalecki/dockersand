@@ -22,9 +22,11 @@ cleanup_failed_launch() {
 trap cleanup_failed_launch EXIT
 
 # Arguments for docker run, collected by run_app and the functions it calls.
-# They also share app, the repo variables that resolve_repo sets, and the
-# mount_src and mount_dst of the project mount.
+# They also share app, the repo variables that resolve_repo sets, the
+# mount_src and mount_dst of the project mount, and io_flags: i for -i and t
+# for -t, for each given.
 sandbox_args=()
+io_flags=""
 
 die() {
   echo "$*" >&2
@@ -242,15 +244,16 @@ make_clone() {
 # Makes or reuses the session's clone, and mounts it in place of the checkout,
 # and the session's /tmp unless DOCKERSAND_EPHEMERAL_TMP=1
 prepare_clone() {
-  local session checkout_name container_name session_dir repos clone
+  local session checkout_name container_name session_dir repos clone hint_flags=""
   if (( ! in_repo )); then
     die "DOCKERSAND_GIT_STRATEGY=clone needs a git repository"
   fi
   # DOCKERSAND_SESSION picks the clone, so that runs are isolated from
   # each other unless they resume a session by name
   session="${DOCKERSAND_SESSION:-$(od -An -N4 -tx4 /dev/urandom | tr -d ' ')}"
-  if [[ ! "$session" =~ ^[A-Za-z0-9._-]+$ || "$session" == . || "$session" == .. ]]; then
-    die "invalid DOCKERSAND_SESSION: $session (expected [A-Za-z0-9._-]+)"
+  # Not starting with -, which --session would take for an option
+  if [[ ! "$session" =~ ^[A-Za-z0-9._][A-Za-z0-9._-]*$ || "$session" == . || "$session" == .. ]]; then
+    die "invalid DOCKERSAND_SESSION: $session (expected [A-Za-z0-9._-]+, not starting with -)"
   fi
   checkout_name="$repo_dir-$(printf %s "$rp_repo" | sha256sum | cut -c1-8)"
   # Docker refuses a second container with the same name, so a session runs
@@ -259,7 +262,10 @@ prepare_clone() {
   if docker container inspect "$container_name" >/dev/null 2>&1; then
     die "session $session is already running (container $container_name)"
   fi
-  echo "session $session, resume with: dockersand run --session $session $app" >&2
+  # Without -i, a resumed shell would get no input
+  [[ "$io_flags" != *i* ]] || hint_flags+=i
+  [[ "$io_flags" != *t* ]] || hint_flags+=t
+  echo "session $session, resume with: dockersand run --session $session${hint_flags:+ -$hint_flags} $app" >&2
   # Everything the session keeps is under session_dir, so deleting it drops the
   # session. The whole of ~/repos is mounted, with the clone in it, so that
   # worktrees the sandbox creates next to the clone (../<name>) persist too.
@@ -295,15 +301,19 @@ prepare_clone() {
   fi
 }
 
-# dockersand-args-<app> prints one docker arg per line
+# dockersand-args-<app> prints one docker arg per line. DOCKERSAND_TTY tells
+# it whether dockersand's stdin and stdout are a terminal (1) or not (0): the
+# hook can check its stdin, but its stdout is captured. Interactive apps add
+# -t only on a terminal.
 run_hook() {
-  local out
+  local out tty=0
   local -a hook_args
+  [[ ! -t 0 || ! -t 1 ]] || tty=1
   # command -v searches PATH only for names without a slash; with one it
   # resolves against PWD, so a repo could plant a hook for e.g.
   # ghcr.io/acme/tool
   if [[ "$app" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] && command -v "dockersand-args-$app" >/dev/null; then
-    out="$("dockersand-args-$app")"
+    out="$(DOCKERSAND_TTY="$tty" "dockersand-args-$app")"
     if [[ -n "$out" ]]; then
       mapfile -t hook_args <<<"$out"
       sandbox_args+=("${hook_args[@]}")
@@ -549,6 +559,8 @@ run options:
   --host-gateway <name>  Name the host; empty disables (DOCKERSAND_HOST_GATEWAY)
   -p, --publish <spec>   Publish a port, on 127.0.0.1 by default (DOCKERSAND_PUBLISH)
   -e, --env <var[=val]>  Set a variable; a bare name forwards the host's value
+  -i, --interactive      Keep stdin open, as with docker run -i
+  -t, --tty              Allocate a pseudo-TTY, as with docker run -t (-it for both)
   --dind                 Enable nested Docker (DOCKERSAND_DIND=1)
   --dbus                 Forward the session bus (DOCKERSAND_DBUS=1)
   --gcloud               Forward a Google Cloud token (DOCKERSAND_GCLOUD=1)
@@ -559,16 +571,18 @@ EOF
 }
 
 # Fails unless option $1 has a value. Takes the remaining arguments, "$@".
+# A value starting with - is an option instead, as in --session -it bash.
 need_value() {
-  if (( $# < 2 )) || [[ "$2" == --* ]]; then
+  if (( $# < 2 )) || [[ "$2" == -* ]]; then
     die "$1 requires a value"
   fi
 }
 
 # Launches the sandbox: everything after the app passes through to the image
 run_app() {
-  local img work_dir var default_strategy=mount publish_set=0
-  local -a env_vars=()
+  local work_dir default_strategy=mount publish_set=0
+  # docker run arguments given on the command line
+  local -a user_args=()
 
   while (( $# )); do
     case "$1" in
@@ -601,12 +615,15 @@ run_app() {
         ;;
       -e | --env)
         need_value "$@"
-        # Docker fails on an empty name only after a session is made, and
-        # would take a mistyped option such as -e -p as a variable
-        [[ "$2" =~ ^[^=-] ]] || die "invalid environment variable: $2 (expected NAME[=VALUE])"
-        env_vars+=("$2")
+        # Docker fails on an empty name only after a session is made
+        [[ "$2" =~ ^[^=] ]] || die "invalid environment variable: $2 (expected NAME[=VALUE])"
+        user_args+=(-e "$2")
         shift 2
         ;;
+      # Like docker run, no stdin or terminal unless asked for
+      -i | --interactive) user_args+=(-i); io_flags+=i; shift ;;
+      -t | --tty) user_args+=(-t); io_flags+=t; shift ;;
+      -it | -ti) user_args+=(-i -t); io_flags+=it; shift ;;
       --) shift; break ;;
       *) break ;;
     esac
@@ -623,11 +640,6 @@ run_app() {
 
   check_opt_ins
   resolve_repo
-  # A per-repo image takes precedence
-  img="$app"
-  if (( in_repo )) && docker image inspect "$repo_dir-$app" >/dev/null 2>&1; then
-    img="$repo_dir-$app"
-  fi
 
   # Before prepare_clone, so an invalid port doesn't leave a session behind
   publish_args
@@ -650,7 +662,7 @@ run_app() {
     *) die "unknown DOCKERSAND_GIT_STRATEGY: $DOCKERSAND_GIT_STRATEGY (expected mount or clone)" ;;
   esac
 
-  echo "launching sandbox image $img..." >&2
+  echo "launching sandbox image $app..." >&2
 
   isolation_args
   run_hook
@@ -660,25 +672,20 @@ run_app() {
   if opted_in DOCKERSAND_DBUS; then forward_dbus; fi
   forward_git_identity
   network_args
-  # Last, so that they override the variables set above. Docker reads a bare
+  # Last, so that -e overrides the variables set above. Docker reads a bare
   # name's value from its own environment, which keeps it out of the argv.
-  for var in "${env_vars[@]}"; do
-    sandbox_args+=(-e "$var")
-  done
+  sandbox_args+=("${user_args[@]}")
   # DOCKERSAND_ENTRYPOINT overrides the image's default entrypoint
   if [[ -n "${DOCKERSAND_ENTRYPOINT:-}" ]]; then
     sandbox_args+=(--entrypoint "$DOCKERSAND_ENTRYPOINT")
   fi
-  if [[ -t 0 && -t 1 ]]; then
-    sandbox_args+=(-t)
-  fi
 
   # --init: PID 1 is otherwise the agent, which doesn't reap orphaned children
-  exec docker run --rm --init -i \
+  exec docker run --rm --init \
     --mount "$(bind_mount "$mount_src" "$mount_dst")" \
     -w "$work_dir/$subdir" \
     "${sandbox_args[@]}" \
-    "$img" "$@"
+    "$app" "$@"
 }
 
 main() {
