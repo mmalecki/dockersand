@@ -328,10 +328,13 @@ run_hook() {
       echo "ignoring hook $hook: not executable" >&2
       continue
     fi
-    # The bundled hooks go first on the hook's PATH, so that it can call them
-    # by name; not on the launcher's or Docker's. The user's don't, so that a
-    # user hook can add to the bundled one of its own name, not call itself.
-    out="$(PATH="$bundled_hooks:$PATH" DOCKERSAND_TTY="$tty" "$hook")"
+    # The hook directories go first on the hook's PATH, so that it can call
+    # other hooks by name; not on the launcher's or Docker's. The user's come
+    # first there too, so that a replaced hook is replaced for hooks calling
+    # it as well. DOCKERSAND_BUNDLED_HOOKS is for a user hook that adds to the
+    # bundled one of its own name, which by name would be itself.
+    out="$(PATH="$user_hooks:$bundled_hooks:$PATH" DOCKERSAND_BUNDLED_HOOKS="$bundled_hooks" \
+      DOCKERSAND_TTY="$tty" "$hook")"
     if [[ -n "$out" ]]; then
       mapfile -t hook_args <<<"$out"
       sandbox_args+=("${hook_args[@]}")

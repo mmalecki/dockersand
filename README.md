@@ -120,8 +120,9 @@ So a hook of yours replaces the bundled one of the same name, and only one hook 
 
 Hooks go by the exact name you run, and only names without a tag or a `/` get one: `claude` gets
 `dockersand-args-claude`, but `claude:latest`, `ghcr.io/acme/claude` and images you build on `claude`, such as
-`myrepo-claude`, get no hook. A hook runs with the bundled hook directory first on its `PATH`, so it can call the
-bundled hooks by name, as `dockersand-args-all-agents` does. To give an image of your own an app's hook, add an
+`myrepo-claude`, get no hook. A hook runs with your hook directory, then the bundled one, first on its `PATH`, so it can
+call other hooks by name, as `dockersand-args-all-agents` does. Yours come first there too: replace
+`dockersand-args-claude`, and `dockersand-args-all-agents` calls your replacement. To give an image of your own an app's hook, add an
 executable named after the image to your hook directory that calls it. For example,
 `~/.config/dockersand/hooks/dockersand-args-myrepo-claude`:
 
@@ -130,8 +131,15 @@ executable named after the image to your hook directory that calls it. For examp
 exec dockersand-args-claude
 ```
 
-The same works for a hook of your own with a bundled hook's name: your `dockersand-args-claude` can call
-`dockersand-args-claude` and print more arguments after it, to add to the bundled hook rather than replace it.
+To add to a bundled hook instead of replacing it, call it by its path from your hook of the same name; by name, your
+hook would call itself. Hooks run with `DOCKERSAND_BUNDLED_HOOKS` set to the bundled hook directory. For example,
+`~/.config/dockersand/hooks/dockersand-args-claude`:
+
+```sh
+#!/usr/bin/env bash
+"$DOCKERSAND_BUNDLED_HOOKS/dockersand-args-claude"
+printf '%s\n' -e MY_VARIABLE=1
+```
 
 dockersand captures a hook's stdout, so the hook can't check whether dockersand's is a terminal. Instead, it runs with
 `DOCKERSAND_TTY=1` when dockersand's stdin and stdout are a terminal, and `DOCKERSAND_TTY=0` otherwise. A hook for
