@@ -351,25 +351,37 @@ test_path_hooks_run_for_bare_apps() {
   echo 'PASS: PATH hooks run for bare app names'
 }
 
-# Hooks can't see the terminal, as their stdout is captured, so they're told
+# Runs bash command $1 on a terminal, from $repo in mount mode, and sets args
+# to the captured docker run argv. $1 launches with "$LAUNCHER", and sends
+# its stderr to "$ERR".
+on_terminal() {
+  rm -f "$FAKE_DOCKER_ARGS_FILE"
+  # script runs $1 with $SHELL -c: bash, not whatever the developer's is
+  (cd "$repo" && DOCKERSAND_GIT_STRATEGY=mount LAUNCHER="$launcher" ERR="$fixture/stderr" SHELL="$BASH" \
+    script -qec "set -o pipefail; $1" /dev/null) </dev/null >/dev/null ||
+    { cat "$fixture/stderr" >&2; fail "launcher failed on a terminal: $1"; }
+  mapfile -d '' -t args <"$FAKE_DOCKER_ARGS_FILE"
+}
+
+# Hooks can't check stdout, as the launcher captures theirs, so they're told
 test_hooks_learn_whether_on_a_terminal() {
   printf '#!/usr/bin/env bash\nprintf "%%s\\n" -e "HOOK_TTY=$DOCKERSAND_TTY"\n' >"$fixture/bin/dockersand-args-test"
   chmod +x "$fixture/bin/dockersand-args-test"
   # The launcher's own check, not an inherited value
   run_sandbox DOCKERSAND_TTY=1
   assert_arg HOOK_TTY=0
-  # script runs the launcher on a terminal, for stdin and stdout
-  rm -f "$FAKE_DOCKER_ARGS_FILE"
-  (cd "$repo" && DOCKERSAND_GIT_STRATEGY=mount LAUNCHER="$launcher" ERR="$fixture/stderr" \
-    script -qec '"$LAUNCHER" run test env 2>"$ERR"' /dev/null) </dev/null >/dev/null ||
-    { cat "$fixture/stderr" >&2; fail 'launcher failed on a terminal'; }
-  rm -f "$fixture/bin/dockersand-args-test"
-  mapfile -d '' -t args <"$FAKE_DOCKER_ARGS_FILE"
+  on_terminal '"$LAUNCHER" run test env 2>"$ERR"'
   assert_arg HOOK_TTY=1
   # The hook decides; the launcher adds neither by itself
   assert_no_arg -i
   assert_no_arg -t
-  echo 'PASS: hooks get DOCKERSAND_TTY=1 on a terminal and 0 otherwise, and the launcher adds no -i or -t'
+  # A terminal needs both stdin and stdout on it, as for claude -p ... | jq
+  on_terminal '"$LAUNCHER" run test env 2>"$ERR" | cat'
+  assert_arg HOOK_TTY=0
+  on_terminal ': | "$LAUNCHER" run test env 2>"$ERR"'
+  assert_arg HOOK_TTY=0
+  rm -f "$fixture/bin/dockersand-args-test"
+  echo 'PASS: hooks get DOCKERSAND_TTY=1 when stdin and stdout are a terminal, 0 otherwise, and the launcher adds no -i or -t'
 }
 
 test_agent_hooks_keep_stdin_and_follow_terminal() {

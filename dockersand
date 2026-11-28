@@ -296,8 +296,9 @@ prepare_clone() {
 }
 
 # dockersand-args-<app> prints one docker arg per line. DOCKERSAND_TTY tells
-# it whether dockersand runs on a terminal (1) or not (0), as the hook can't
-# check: its stdout is captured. Interactive apps add -t only on a terminal.
+# it whether dockersand's stdin and stdout are a terminal (1) or not (0): the
+# hook can check its stdin, but its stdout is captured. Interactive apps add
+# -t only on a terminal.
 run_hook() {
   local out tty=0
   local -a hook_args

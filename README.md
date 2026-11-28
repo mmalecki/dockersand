@@ -85,7 +85,7 @@ If you've built the base images, running `dockersand run -it bash` will get you 
 `dockersand-args-*` files are per-app hooks. They are used to pass additional arguments to Docker, allowing mounting
 application-specific configuration directories (such as `~/.config/opencode`). A hook prints one argument per line.
 
-dockersand captures a hook's output, so the hook can't check for a terminal itself. Instead, it runs with
+dockersand captures a hook's stdout, so the hook can't check whether dockersand's is a terminal. Instead, it runs with
 `DOCKERSAND_TTY=1` when dockersand's stdin and stdout are a terminal, and `DOCKERSAND_TTY=0` otherwise. A hook for
 an interactive app prints `-i`, and `-t` only when `DOCKERSAND_TTY=1`. Docker refuses to start with `-i` and `-t`
 when stdin isn't a terminal, and `-t` gives piped output carriage returns, with stderr mixed in.

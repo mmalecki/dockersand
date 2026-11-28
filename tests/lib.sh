@@ -74,12 +74,13 @@ split_env() {
 }
 
 # Launches from $repo with "[NAME=value...] [run arguments]", by default
-# `test env`, and sets args to the captured docker run argv
+# `test env`, and sets args to the captured docker run argv. Off a terminal,
+# so hooks get DOCKERSAND_TTY=0 even when the tests run on one.
 run_sandbox() {
   split_env "$@"
   (( ${#cli_args[@]} )) || cli_args=(test env)
   (cd "$repo" && env "${env_args[@]}" "$launcher" run "${cli_args[@]}") \
-    2>"$fixture/stderr" || { cat "$fixture/stderr" >&2; fail "launcher failed: $*"; }
+    </dev/null 2>"$fixture/stderr" || { cat "$fixture/stderr" >&2; fail "launcher failed: $*"; }
   mapfile -d '' -t args <"$FAKE_DOCKER_ARGS_FILE"
 }
 
@@ -88,7 +89,7 @@ run_sandbox() {
 expect_rejected() {
   split_env "$@"
   rm -f "$FAKE_DOCKER_ARGS_FILE"
-  if (cd "$repo" && env "${env_args[@]}" "$launcher" "${cli_args[@]}") >/dev/null 2>"$fixture/stderr"; then
+  if (cd "$repo" && env "${env_args[@]}" "$launcher" "${cli_args[@]}") </dev/null >/dev/null 2>"$fixture/stderr"; then
     fail "accepted: $*"
   fi
   [[ ! -e "$FAKE_DOCKER_ARGS_FILE" ]] || fail "docker run called for: $*"
