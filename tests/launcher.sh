@@ -43,6 +43,13 @@ option_values() {
   done
 }
 
+# Writes hook $1, a bash script running $2
+write_hook() {
+  mkdir -p "${1%/*}"
+  printf '#!/usr/bin/env bash\n%s\n' "$2" >"$1"
+  chmod +x "$1"
+}
+
 # The token directory, from the gcloud --mount value in args
 gcloud_token_dir() {
   local arg
@@ -343,27 +350,159 @@ test_bare_apps_and_unknown_subcommands_print_usage() {
   echo 'PASS: bare apps and unknown subcommands print usage without launching'
 }
 
-# A repo-planted hook for a registry-path image must not run on the host
-test_registry_path_images_skip_repo_hooks() {
-  mkdir -p "$repo/dockersand-args-ghcr.io/acme"
-  printf '#!/usr/bin/env bash\ntouch "%s"\n' "$fixture/hook-marker" >"$repo/dockersand-args-ghcr.io/acme/tool"
-  chmod +x "$repo/dockersand-args-ghcr.io/acme/tool"
-  rm -f "$FAKE_DOCKER_ARGS_FILE"
-  run_sandbox ghcr.io/acme/tool
-  [[ ! -e "$fixture/hook-marker" ]] || fail 'repo-controlled hook ran on the host'
-  [[ -s "$FAKE_DOCKER_ARGS_FILE" ]] || fail 'docker run not called for registry-path image'
-  rm -rf "$repo/dockersand-args-ghcr.io"
-  echo 'PASS: registry-path images do not run repo-controlled hooks'
+# With a /, the hook's name would be a path, here into a subdirectory of the
+# user's hooks, or of the project
+test_tagged_and_registry_path_images_get_no_hook() {
+  local hook image
+  for hook in "$user_hooks/test:latest" "$user_hooks/ghcr.io/acme/tool" \
+    "$repo/ghcr.io/acme/tool"; do
+    write_hook "$hook" "touch '$fixture/hook-marker'"
+  done
+  for image in test:latest ghcr.io/acme/tool; do
+    rm -f "$FAKE_DOCKER_ARGS_FILE"
+    run_sandbox "$image"
+    [[ ! -e "$fixture/hook-marker" ]] || fail "a hook ran for $image"
+    [[ -s "$FAKE_DOCKER_ARGS_FILE" ]] || fail "docker run not called for $image"
+  done
+  rm -rf "$user_hooks/test:latest" "$user_hooks/ghcr.io" "$repo/ghcr.io"
+  echo 'PASS: images with a tag or a registry path get no hook'
 }
 
-# Hooks for slash-free app names are still found on PATH
-test_path_hooks_run_for_bare_apps() {
-  printf '#!/usr/bin/env bash\nprintf "%%s\\n" -e HOOK_RAN=1\n' >"$fixture/bin/dockersand-args-test"
-  chmod +x "$fixture/bin/dockersand-args-test"
+test_user_hooks_run_for_bare_apps() {
+  write_hook "$user_hooks/test" 'printf "%s\n" -e HOOK_RAN=1'
   run_sandbox
-  rm -f "$fixture/bin/dockersand-args-test"
+  rm "$user_hooks/test"
   assert_arg HOOK_RAN=1
-  echo 'PASS: PATH hooks run for bare app names'
+  # Without XDG_CONFIG_HOME, from ~/.config
+  write_hook "$fixture/fallback-home/.config/dockersand/hooks/test" 'printf "%s\n" -e HOOK_RAN=2'
+  run_sandbox XDG_CONFIG_HOME= "HOME=$fixture/fallback-home"
+  rm "$fixture/fallback-home/.config/dockersand/hooks/test"
+  assert_arg HOOK_RAN=2
+  echo 'PASS: user hooks run for bare app names, from $XDG_CONFIG_HOME/dockersand/hooks or ~/.config/dockersand/hooks'
+}
+
+test_path_hooks_do_not_run() {
+  write_hook "$fixture/bin/pathapp" 'printf "%s\n" -e HOOK_RAN=1'
+  run_sandbox pathapp
+  assert_no_arg HOOK_RAN=1
+  # The same hook among the user's runs
+  mv "$fixture/bin/pathapp" "$user_hooks/"
+  run_sandbox pathapp
+  rm "$user_hooks/pathapp"
+  assert_arg HOOK_RAN=1
+  echo 'PASS: executables on PATH named after the app do not run as hooks'
+}
+
+# The bundled hooks create the directories they mount, so these launches get
+# a HOME of the fixture's
+test_user_hooks_replace_bundled_ones() {
+  mkdir -p "$fixture/hook-home"
+  write_hook "$user_hooks/claude" 'printf "%s\n" -e USER_HOOK=1'
+  run_sandbox "HOME=$fixture/hook-home" claude
+  rm "$user_hooks/claude"
+  assert_arg USER_HOOK=1
+  assert_no_arg_matching '*"dst=/home/work/.claude"*'
+  run_sandbox "HOME=$fixture/hook-home" claude
+  assert_arg "type=bind,\"src=$fixture/hook-home/.claude\",\"dst=/home/work/.claude\""
+  assert_no_arg USER_HOOK=1
+  echo 'PASS: a user hook replaces the bundled hook of the same name'
+}
+
+# With `dockersand hook <app>`, which is this launcher whatever PATH has
+test_hooks_call_other_hooks() {
+  local dir name
+  write_hook "$user_hooks/my-claude" 'exec dockersand hook claude'
+  write_hook "$fixture/bin/dockersand" 'printf "%s\n" -e PATH_LAUNCHER=1'
+  run_sandbox "HOME=$fixture/hook-home" my-claude
+  assert_arg "type=bind,\"src=$fixture/hook-home/.claude\",\"dst=/home/work/.claude\""
+  assert_no_arg PATH_LAUNCHER=1
+  # Only the hook gets the launcher's directory on its PATH
+  [[ "$(<"$FAKE_DOCKER_ARGS_FILE.path")" == "$PATH" ]] || fail "Docker's PATH differs from the launcher's"
+  run_sandbox "HOME=$fixture/hook-home" all-agents
+  for dir in .claude .codex .config/opencode .pi; do
+    assert_arg "type=bind,\"src=$fixture/hook-home/$dir\",\"dst=/home/work/$dir\""
+  done
+  rm "$fixture/bin/dockersand"
+  # With this launcher on PATH already, the hook's PATH is left as it is
+  ln -sr "$src/bin/dockersand" "$fixture/bin/dockersand"
+  write_hook "$user_hooks/test" 'printf "%s\n" -e "HOOK_PATH=$PATH"'
+  run_sandbox
+  rm "$fixture/bin/dockersand" "$user_hooks/test"
+  assert_arg "HOOK_PATH=$PATH"
+  # A hook the user replaced is replaced for the hooks that call it too
+  write_hook "$user_hooks/claude" 'printf "%s\n" -e USER_HOOK=1'
+  run_sandbox "HOME=$fixture/hook-home" my-claude
+  assert_arg USER_HOOK=1
+  assert_no_arg_matching '*"dst=/home/work/.claude"*'
+  run_sandbox "HOME=$fixture/hook-home" all-agents
+  assert_arg USER_HOOK=1
+  assert_no_arg_matching '*"dst=/home/work/.claude"*'
+  assert_arg "type=bind,\"src=$fixture/hook-home/.codex\",\"dst=/home/work/.codex\""
+  # From the user's hook for the same app, it is the bundled hook: the user's
+  # adds to it. Also when another hook called the user's.
+  write_hook "$user_hooks/claude" 'dockersand hook claude; printf "%s\n" -e USER_HOOK=1'
+  for name in claude my-claude; do
+    run_sandbox "HOME=$fixture/hook-home" "$name"
+    assert_arg USER_HOOK=1
+    assert_arg "type=bind,\"src=$fixture/hook-home/.claude\",\"dst=/home/work/.claude\""
+  done
+  # A caller's DOCKERSAND_HOOK doesn't make run pass over user hooks
+  run_sandbox "HOME=$fixture/hook-home" DOCKERSAND_HOOK=claude claude
+  assert_arg USER_HOOK=1
+  rm "$user_hooks/my-claude" "$user_hooks/claude"
+  echo "PASS: hooks call other hooks, the user's first, and a user hook can add to the bundled one of its name"
+}
+
+# Rather than the bundled hook in its place, which could mount more
+test_hooks_that_cannot_run_fail_the_launch() {
+  write_hook "$user_hooks/claude" 'printf "%s\n" -e USER_HOOK=1'
+  chmod -x "$user_hooks/claude"
+  expect_rejected "HOME=$fixture/hook-home" run claude
+  write_hook "$user_hooks/claude" 'printf "%s\n" -e USER_HOOK=1; exit 3'
+  expect_rejected "HOME=$fixture/hook-home" run claude
+  # Also one that another hook calls
+  expect_rejected "HOME=$fixture/hook-home" run all-agents
+  rm "$user_hooks/claude"
+  echo 'PASS: a hook that is not executable, or fails, fails the launch'
+}
+
+# A relative one would be a directory of the project's
+test_relative_config_home_is_ignored() {
+  write_hook "$repo/dockersand/hooks/test" 'printf "%s\n" -e HOOK_RAN=1'
+  write_hook "$fixture/fallback-home/.config/dockersand/hooks/test" 'printf "%s\n" -e HOOK_RAN=2'
+  run_sandbox XDG_CONFIG_HOME=. "HOME=$fixture/fallback-home"
+  rm -r "$repo/dockersand" "$fixture/fallback-home/.config/dockersand/hooks/test"
+  assert_no_arg HOOK_RAN=1
+  assert_arg HOOK_RAN=2
+  echo 'PASS: a relative XDG_CONFIG_HOME is ignored'
+}
+
+# What a hook prints, for checking one; the terminal state can be given
+test_hook_command_prints_a_hooks_arguments() {
+  local out
+  write_hook "$user_hooks/test" 'printf "%s\n" -e "HOOK_TTY=$DOCKERSAND_TTY"'
+  out="$("$launcher" hook test </dev/null)" || fail 'dockersand hook failed'
+  [[ "$out" == $'-e\nHOOK_TTY=0' ]] || fail "dockersand hook printed: $out"
+  out="$(DOCKERSAND_TTY=1 "$launcher" hook test </dev/null)"
+  [[ "$out" == $'-e\nHOOK_TTY=1' ]] || fail "dockersand hook ignored DOCKERSAND_TTY: $out"
+  rm "$user_hooks/test"
+  out="$("$launcher" hook test </dev/null)" || fail 'dockersand hook failed for an app without a hook'
+  [[ -z "$out" ]] || fail "dockersand hook printed for an app without a hook: $out"
+  out="$("$launcher" hook ../hooks/claude </dev/null)" || fail 'dockersand hook failed for a path'
+  [[ -z "$out" ]] || fail 'dockersand hook ran a hook by path'
+  expect_rejected hook
+  expect_rejected hook claude codex
+  echo 'PASS: dockersand hook prints what the hook for an app does'
+}
+
+# As when bin/dockersand is linked into a directory on PATH
+test_bundled_hooks_found_through_a_symlink() {
+  local launcher=dockersand
+  ln -sr "$src/bin/dockersand" "$fixture/bin/dockersand"
+  run_sandbox "HOME=$fixture/hook-home" claude
+  rm "$fixture/bin/dockersand"
+  assert_arg "type=bind,\"src=$fixture/hook-home/.claude\",\"dst=/home/work/.claude\""
+  echo 'PASS: the launcher finds the bundled hooks when run through a symlink'
 }
 
 # Runs bash command $1 on a terminal, from $repo in mount mode, and sets args
@@ -380,8 +519,7 @@ on_terminal() {
 
 # Hooks can't check stdout, as the launcher captures theirs, so they're told
 test_hooks_learn_whether_on_a_terminal() {
-  printf '#!/usr/bin/env bash\nprintf "%%s\\n" -e "HOOK_TTY=$DOCKERSAND_TTY"\n' >"$fixture/bin/dockersand-args-test"
-  chmod +x "$fixture/bin/dockersand-args-test"
+  write_hook "$user_hooks/test" 'printf "%s\n" -e "HOOK_TTY=$DOCKERSAND_TTY"'
   # The launcher's own check, not an inherited value
   run_sandbox DOCKERSAND_TTY=1
   assert_arg HOOK_TTY=0
@@ -395,21 +533,21 @@ test_hooks_learn_whether_on_a_terminal() {
   assert_arg HOOK_TTY=0
   on_terminal ': | "$LAUNCHER" run test env 2>"$ERR"'
   assert_arg HOOK_TTY=0
-  rm -f "$fixture/bin/dockersand-args-test"
+  rm "$user_hooks/test"
   echo 'PASS: hooks get DOCKERSAND_TTY=1 when stdin and stdout are a terminal, 0 otherwise, and the launcher adds no -i or -t'
 }
 
 # Runs bundled hook $1 with DOCKERSAND_TTY=$2, and its stdin on a terminal if $3
 # is 1, or /dev/null. Sets out to what it prints.
 run_agent_hook() {
-  local hook="${launcher%/*}/dockersand-args-$1"
+  local hook="$src/libexec/dockersand/hooks/$1"
   mkdir -p "$fixture/hook-home"
   if (( $3 )); then
     HOME="$fixture/hook-home" DOCKERSAND_TTY="$2" HOOK="$hook" OUT="$fixture/hook-out" SHELL="$BASH" \
-      script -qec '"$HOOK" >"$OUT"' /dev/null </dev/null >/dev/null || fail "dockersand-args-$1 failed"
+      script -qec '"$HOOK" >"$OUT"' /dev/null </dev/null >/dev/null || fail "hook $1 failed"
     out="$(<"$fixture/hook-out")"
   else
-    out="$(HOME="$fixture/hook-home" DOCKERSAND_TTY="$2" "$hook" </dev/null)" || fail "dockersand-args-$1 failed"
+    out="$(HOME="$fixture/hook-home" DOCKERSAND_TTY="$2" "$hook" </dev/null)" || fail "hook $1 failed"
   fi
 }
 
@@ -423,9 +561,9 @@ test_agent_hooks_follow_stdin_and_terminal() {
       run_agent_hook "$hook" "$tty" "$stdin_tty"
       for flag in -i -t; do
         if [[ " $want " == *" $flag "* ]]; then
-          grep -qx -- "$flag" <<<"$out" || fail "dockersand-args-$hook printed no $flag for: $spec"
+          grep -qx -- "$flag" <<<"$out" || fail "hook $hook printed no $flag for: $spec"
         elif grep -qx -- "$flag" <<<"$out"; then
-          fail "dockersand-args-$hook printed $flag for: $spec"
+          fail "hook $hook printed $flag for: $spec"
         fi
       done
     done
@@ -709,11 +847,10 @@ test_ssh_switch_matches_environment() {
 
 test_env_switches_follow_hook_and_launcher_variables() {
   local expected n
-  printf '#!/usr/bin/env bash\nprintf "%%s\\n" -e HOOK_VAR=hook\n' >"$fixture/bin/dockersand-args-test"
-  chmod +x "$fixture/bin/dockersand-args-test"
+  write_hook "$user_hooks/test" 'printf "%s\n" -e HOOK_VAR=hook'
   run_sandbox 'GIT_AUTHOR_NAME=Launcher Name' GH_TOKEN=host-secret \
     -e 'GIT_AUTHOR_NAME=Override Name' --env 'SPACED=two words=and equals' -e HOOK_VAR=user -e GH_TOKEN -e EMPTY= test env
-  rm -f "$fixture/bin/dockersand-args-test"
+  rm "$user_hooks/test"
   option_values -e
   expected=('GIT_AUTHOR_NAME=Override Name' 'SPACED=two words=and equals' HOOK_VAR=user GH_TOKEN EMPTY=)
   n=${#expected[@]}
@@ -761,8 +898,15 @@ test_failed_launch_removes_only_its_new_session
 test_opt_in_values
 test_run_passes_subcommand_names_through
 test_bare_apps_and_unknown_subcommands_print_usage
-test_registry_path_images_skip_repo_hooks
-test_path_hooks_run_for_bare_apps
+test_tagged_and_registry_path_images_get_no_hook
+test_user_hooks_run_for_bare_apps
+test_path_hooks_do_not_run
+test_user_hooks_replace_bundled_ones
+test_hooks_call_other_hooks
+test_hooks_that_cannot_run_fail_the_launch
+test_relative_config_home_is_ignored
+test_hook_command_prints_a_hooks_arguments
+test_bundled_hooks_found_through_a_symlink
 test_hooks_learn_whether_on_a_terminal
 test_agent_hooks_follow_stdin_and_terminal
 test_option_like_app_names_rejected

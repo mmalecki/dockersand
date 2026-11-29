@@ -15,10 +15,35 @@ Prerequisites: [gVisor installed and configured as a Docker runtime](https://gvi
 If you would like to use SSH forwarding, configure runsc with `--host-uds=open`, and pass `--ssh` when running.
 Session D-Bus forwarding also requires `--host-uds=open`.
 
-For now, installation is manual. Drop every `dockersand*` script on your `PATH`.
+From a checkout, install into `~/.local`, without root:
+
+```sh
+make install PREFIX=$HOME/.local
+```
+
+or into `/usr/local`:
+
+```sh
+sudo make install
+```
+
+That installs `dockersand` in `<prefix>/bin`, which needs to be on your `PATH`, its bundled hooks in
+`<prefix>/libexec/dockersand/hooks`, and the example Dockerfiles and the egress proxy setup in `<prefix>/share/dockersand`.
+`make uninstall`, with the same `PREFIX`, removes them. `DESTDIR` stages an install, for packaging. Installing again
+replaces all of it: keep your own hooks in `~/.config/dockersand/hooks`, and copy `egress-proxy` elsewhere before
+changing its configuration.
+
+To run dockersand straight from a checkout instead, symlink `bin/dockersand` into a directory on your `PATH`:
+
+```sh
+ln -s "$PWD/bin/dockersand" "$HOME/.local/bin/"
+```
+
+Either way, dockersand finds its other files relative to where `bin/dockersand` really is, following symlinks.
 
 You will also need to build and tag the images you would like to use. The example `Dockerfile`s in `dockerfiles/` are
-`claude`, `codex`, `opencode`, `bash`, `chromium`, and a base image for them all: `agents`. To build the full suite:
+`claude`, `codex`, `opencode`, `pi`, `all-agents`, `bash`, `chromium`, and a base image for them all: `agents`. To build the full suite,
+from a checkout or `<prefix>/share/dockersand`:
 
 ```sh
 docker build -t agents -f dockerfiles/Dockerfile.agents .
@@ -26,6 +51,8 @@ docker build -t bash -f dockerfiles/Dockerfile.bash .
 docker build -t claude -f dockerfiles/Dockerfile.claude .
 docker build -t codex -f dockerfiles/Dockerfile.codex .
 docker build -t opencode -f dockerfiles/Dockerfile.opencode .
+docker build -t pi -f dockerfiles/Dockerfile.pi .
+docker build -t all-agents -f dockerfiles/Dockerfile.all-agents .
 docker build -t chromium -f dockerfiles/Dockerfile.chromium .
 ```
 
@@ -83,18 +110,43 @@ If you've built the base images, running `dockersand run -it bash` will get you 
 
 ### Per-app hooks
 
-`dockersand-args-*` files are per-app hooks. They are used to pass additional arguments to Docker, allowing mounting
-application-specific configuration directories (such as `~/.config/opencode`). A hook prints one argument per line.
+Per-app hooks are executables named after the app. They are used to pass additional arguments to Docker, allowing
+mounting application-specific configuration directories (such as `~/.config/opencode`). A hook prints one argument per
+line.
 
-Hooks are found on your `PATH` by the exact name you run, and only for names without a tag or a `/`: `claude` gets
-`dockersand-args-claude`, but `claude:latest`, `ghcr.io/acme/claude` and images you build on `claude`, such as
-`myrepo-claude`, get no hook. To give an image of your own an app's hook, add an executable named after the image
-that calls it, as `dockersand-args-all-agents` does. For example, `dockersand-args-myrepo-claude`:
+For an app, dockersand runs the first of these that exists:
+
+1. `~/.config/dockersand/hooks/<app>` (or under `$XDG_CONFIG_HOME`, if set): your own hooks
+2. `<prefix>/libexec/dockersand/hooks/<app>`, or `libexec/dockersand/hooks` in a checkout: the bundled hooks,
+   for `claude`, `codex`, `opencode`, `pi` and `all-agents`
+
+So a hook of yours replaces the bundled one of the same name, and only one hook runs. If it fails, or isn't
+executable, so does the launch.
+
+Hooks go by the exact name you run, and only names without a tag or a `/` get one: `claude` gets the `claude` hook,
+but `claude:latest`, `ghcr.io/acme/claude` and images you build on `claude`, such as `my-claude`, get no hook.
+
+`dockersand hook <app>` prints what the app's hook does, which is also how a hook calls another, as the bundled
+`all-agents` does. To give an image of your own an app's hook, add a hook named after the image that calls it. For
+example, `~/.config/dockersand/hooks/my-claude`:
 
 ```sh
 #!/usr/bin/env bash
-exec dockersand-args-claude
+exec dockersand hook claude
 ```
+
+That runs your `claude` hook if you have one, and the bundled one otherwise. From your own hook for the same app,
+`dockersand hook <app>` is the bundled hook, so your hook can add to it rather than replace it. For example,
+`~/.config/dockersand/hooks/claude`:
+
+```sh
+#!/usr/bin/env bash
+set -e
+dockersand hook claude
+printf '%s\n' -e MY_VARIABLE=1
+```
+
+In a hook, `dockersand` is the launcher that ran it, even if your `PATH` has another first.
 
 dockersand captures a hook's stdout, so the hook can't check whether dockersand's is a terminal. Instead, it runs with
 `DOCKERSAND_TTY=1` when dockersand's stdin and stdout are a terminal, and `DOCKERSAND_TTY=0` otherwise. A hook for
@@ -105,8 +157,8 @@ then too, or when their own stdin isn't a terminal, which they can check.
 The bundled hooks mount these directories read-write, so the sandbox can
 plant code that runs on the host the next time you use that app outside the sandbox (e.g. hooks in `~/.claude/settings.json`,
 plugins in `~/.config/opencode`, or MCP server commands in `~/.codex/config.toml`). Unlike `.git`, this isn't limited
-to one repository. If you also run these apps unsandboxed, review changes to their configuration, or edit the hooks to
-mount only what the app needs.
+to one repository. If you also run these apps unsandboxed, review changes to their configuration, or replace the hooks
+with your own that mount only what the app needs.
 
 ### Git strategy
 
@@ -356,7 +408,7 @@ A spec without a host port, like `3000`, gets a random one; `docker port <contai
 There are scores of us, dozens even! If you are looking for agent isolation
 in particular, [this gist](https://gist.github.com/wincent/2752d8d97727577050c043e4ff9e386e) has them all.
 
-If you're looking for something even more generic than this, `wc -l dockersand`
+If you're looking for something even more generic than this, `wc -l bin/dockersand`
 may be enlightening on the build-vs-buy conundrum.
 
 ## Tests
@@ -365,6 +417,8 @@ Run `bash tests/launcher.sh` to check Git identity resolution and runtime select
 util-linux's `script`, to run the launcher on a terminal.
 Run `bash tests/remotes.sh` to check clone fetch/push URLs, host URL rewrites, and pushes to multiple local destinations.
 Run `bash tests/sessions.sh` to check session discovery, live status, and Docker failure handling using a mock Docker command.
+Run `bash tests/install.sh` to check `make install` and `make uninstall` with `PREFIX` and `DESTDIR`, and that the
+installed launcher runs the hooks installed with it.
 Run `bash tests/live.sh` to launch real sandboxes from a test image it builds from `tests/Dockerfile`: it checks what
 the mount and clone strategies expose, sessions, published ports, SSH forwarding, D-Bus forwarding and nested Docker
 (with the two tests below), and that the sandbox runs on gVisor. It needs Docker with the `runsc` runtime, configured

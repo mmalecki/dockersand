@@ -2,7 +2,9 @@
 # Shared fixture, fake docker and assertions for the launcher test suites.
 # Source it right after `set -euo pipefail`.
 
-launcher="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/dockersand"
+# The checkout under test
+src="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+launcher="$src/bin/dockersand"
 # Directly under /tmp, as D-Bus socket paths have a short length limit
 fixture="$(mktemp -d /tmp/dockersand-test.XXXXXX)"
 # A suite with more to clean up redefines this
@@ -18,6 +20,10 @@ repo="$fixture/repo"
 unset "${!DOCKERSAND_@}" GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_CONFIG_COUNT
 export GIT_CONFIG_GLOBAL="$fixture/gitconfig" GIT_CONFIG_NOSYSTEM=1
 export XDG_STATE_HOME="$fixture/state" FAKE_DOCKER_ARGS_FILE="$fixture/args"
+# Where the launcher looks for the user's hooks
+export XDG_CONFIG_HOME="$fixture/config"
+user_hooks="$XDG_CONFIG_HOME/dockersand/hooks"
+mkdir -p "$user_hooks"
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
@@ -53,6 +59,7 @@ fi
 if [[ "$1" == run ]]; then
   printf '%s\0' "$@" >"$FAKE_DOCKER_ARGS_FILE"
   printf '%s' "${GH_TOKEN-unset}" >"$FAKE_DOCKER_ARGS_FILE.gh-token"
+  printf '%s' "$PATH" >"$FAKE_DOCKER_ARGS_FILE.path"
   # Stay up, as a sandbox would, until the test removes the hold file
   while [[ -n "${FAKE_DOCKER_HOLD:-}" && -e "$FAKE_DOCKER_HOLD" ]]; do sleep 0.2; done
   exit 0

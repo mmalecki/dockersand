@@ -3,7 +3,7 @@
 set -euo pipefail
 
 image="${1:-agents}"
-launcher="$(cd "$(dirname "$0")/.." && pwd)/dockersand"
+launcher="$(cd "$(dirname "$0")/.." && pwd)/bin/dockersand"
 fixture="$(mktemp -d /tmp/dockersand-dbus-live.XXXXXX)"
 daemon_pid=""
 cleanup() {
@@ -27,6 +27,8 @@ done
 [[ -S "$socket" ]] || { cat "$fixture/daemon.log" >&2; exit 1; }
 
 unset "${!DOCKERSAND_@}"
+# No hooks of the user's
+export XDG_CONFIG_HOME="$fixture/config"
 export DBUS_SESSION_BUS_ADDRESS="$address" DOCKERSAND_DBUS=1 DOCKERSAND_GIT_STRATEGY=mount
 host_id="$(dbus-send --session --print-reply --dest=org.freedesktop.DBus \
   /org/freedesktop/DBus org.freedesktop.DBus.GetId | sed -n 's/^ *string "\(.*\)"$/\1/p')"

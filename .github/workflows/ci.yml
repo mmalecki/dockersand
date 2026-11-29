@@ -5,9 +5,12 @@ on:
     paths: &paths
       - '**/*.sh'
       - '**/*.bash'
-      - 'dockersand*'
+      - 'bin/**'
+      - 'libexec/**'
+      - 'Makefile'
       - 'tests/**'
       - 'dockerfiles/**'
+      - 'egress-proxy/**'
       - '.github/workflows/**'
   pull_request:
     paths: *paths
@@ -36,6 +39,9 @@ jobs:
 
       - name: Test sessions
         run: bash tests/sessions.sh
+
+      - name: Test install
+        run: bash tests/install.sh
 
   live:
     runs-on: ubuntu-latest
