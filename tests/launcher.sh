@@ -225,9 +225,18 @@ test_invalid_copies_rejected() {
   done
   [[ ! -e "$XDG_STATE_HOME/dockersand/sessions/$checkout_name/badcopy" ]] ||
     fail 'invalid file to copy left a session behind'
-  expect_rejected run --cp .env test env
-  grep -Fq -- '--cp needs DOCKERSAND_GIT_STRATEGY=clone' "$fixture/stderr" || fail 'missing --cp strategy diagnostic'
-  echo 'PASS: files that are missing, not files, or outside the repo are rejected, as is mount mode'
+  # In mount mode too, though there's nothing to copy
+  expect_rejected run --cp missing test env
+  echo 'PASS: files that are missing, not files, or outside the repo are rejected'
+}
+
+# Like --ephemeral-tmp: mount mode has what it asks for already
+test_cp_does_nothing_in_mount_mode() {
+  run_sandbox
+  cp "$FAKE_DOCKER_ARGS_FILE" "$fixture/mount-args"
+  run_sandbox --cp .env --cp tracked/.env test env
+  cmp -s "$fixture/mount-args" "$FAKE_DOCKER_ARGS_FILE" || fail '--cp changed a mount mode launch'
+  echo 'PASS: --cp launches mount mode as it would without it'
 }
 
 test_ephemeral_tmp_skips_session_tmp() {
@@ -976,6 +985,7 @@ test_clone_holds_only_committed_history
 test_cp_copies_files_to_their_paths_in_the_clone
 test_cp_follows_no_links_in_the_clone
 test_invalid_copies_rejected
+test_cp_does_nothing_in_mount_mode
 test_invalid_sessions_rejected
 test_valued_switches_need_values
 test_entrypoint_and_host_gateway_switches

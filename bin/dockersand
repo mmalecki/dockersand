@@ -747,8 +747,7 @@ run_app() {
       if [[ -n "${DOCKERSAND_SESSION:-}" ]]; then
         die "DOCKERSAND_SESSION needs DOCKERSAND_GIT_STRATEGY=clone"
       fi
-      # The sandbox has the checkout's files already
-      (( ! ${#copies[@]} )) || die "--cp needs DOCKERSAND_GIT_STRATEGY=clone"
+      # Nothing for --cp to copy: the sandbox has the checkout's files already
       ;;
     *) die "unknown DOCKERSAND_GIT_STRATEGY: $DOCKERSAND_GIT_STRATEGY (expected mount or clone)" ;;
   esac

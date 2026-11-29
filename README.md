@@ -176,9 +176,9 @@ your remotes, and is independent of the working copy. Bring the work back from y
 untracked `.env`. Like `cp`, it takes the path from the directory you're in. Repeat it for more files. It takes only
 files in the checkout, and a link is copied as the file it leads to. Each launch with `--cp` copies the file again,
 over the clone's, and the copy stays in the session. `--cp` doesn't check `.gitignore`: a file the clone doesn't
-ignore shows up there as a change, which the sandbox could commit. It needs the clone strategy, since in mount mode
-the sandbox has your files already. The sandbox could leave links in the clone that lead anywhere on the host, so
-`--cp` replaces a link in the file's place, and refuses to copy through a linked directory.
+ignore shows up there as a change, which the sandbox could commit. Mount mode has your files already, so there `--cp`
+only checks them. The sandbox could leave links in the clone that lead anywhere on the host, so `--cp` replaces a
+link in the file's place, and refuses to copy through a linked directory.
 
 New clones preserve all fetch and push URLs for each remote, including separate push destinations.
 Host `insteadOf` and `pushInsteadOf` rules are resolved when the session is created, so the URLs work without
