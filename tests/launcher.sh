@@ -646,7 +646,8 @@ run_agent_hook() {
 }
 
 # Fails unless bundled hook $1, with a fresh HOME holding CSV metacharacters,
-# creates and mounts exactly the paths $2..., in order, and prints nothing else
+# creates and mounts exactly the paths $2..., in order, then prints only pi's
+# -e PARALLEL_API_KEY and the -i for stdin off a terminal
 check_agent_mounts() {
   local hook="$1" home="$fixture/$1 home:,\"" path out
   local -a expected=()
