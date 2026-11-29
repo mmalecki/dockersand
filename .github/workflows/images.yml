@@ -29,6 +29,10 @@ jobs:
       # Pull requests only build. So do runs from other branches, which would
       # replace the published images with theirs.
       PUBLISH: ${{ github.ref == 'refs/heads/latest' }}
+      # For both bake steps, so that publishing takes what was checked
+      REGISTRY: ghcr.io/${{ github.repository }}
+      SOURCE: ${{ github.server_url }}/${{ github.repository }}
+      REVISION: ${{ github.sha }}
     steps:
       - name: Log in to the GitHub Container Registry
         if: env.PUBLISH == 'true'
@@ -41,12 +45,15 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
 
-      # From the commit's Git context, so no checkout
-      - name: Build and publish
+      # From the commit's Git context, so no checkout. The images build here,
+      # and publishing takes them from the builder's cache.
+      - name: Check the images
         uses: docker/bake-action@v7
-        env:
-          REGISTRY: ghcr.io/${{ github.repository }}
-          SOURCE: ${{ github.server_url }}/${{ github.repository }}
-          REVISION: ${{ github.sha }}
         with:
-          push: ${{ env.PUBLISH }}
+          targets: checks
+
+      - name: Publish
+        if: env.PUBLISH == 'true'
+        uses: docker/bake-action@v7
+        with:
+          push: true

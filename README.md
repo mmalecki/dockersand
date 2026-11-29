@@ -450,6 +450,8 @@ the mount and clone strategies expose, sessions, published ports, SSH forwarding
 (with the two tests below), and that the sandbox runs on gVisor. It needs Docker with the `runsc` runtime, configured
 with `--host-uds=open`, unprivileged user namespaces, and the host's `ssh-agent`, `ssh-keygen`, `curl`, `dbus-daemon`
 and `dbus-send`.
+Run `docker buildx bake checks` to build the images and check that the commands in them start, as the published
+images are before they're published.
 To check your own images, after rebuilding them, test nested builds, networking and Compose with:
 
 ```sh

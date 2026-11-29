@@ -65,3 +65,30 @@ target "apps" {
   }
   tags = [tag(base == "agents" ? app : "${app}-chromium")]
 }
+
+# The commands an app's image runs, by app
+function "commands" {
+  params = [app]
+  result = lookup({
+    "all-agents" = ["claude", "codex", "opencode", "pi"]
+  }, app, [app])
+}
+
+# Runs each image's commands, so that one npm installed broken, such as with
+# an optional dependency it couldn't fetch, fails the run instead of getting
+# published. Not in the default group, and what they build isn't kept.
+target "checks" {
+  name = base == "agents" ? "check-${app}" : "check-${app}-chromium"
+  matrix = {
+    app = ["bash", "claude", "codex", "opencode", "pi", "all-agents"]
+    base = ["agents", "agents-chromium"]
+  }
+  dockerfile-inline = <<-EOT
+    FROM image
+    RUN ${join(" && ", formatlist("%s --version", concat(commands(app), base == "agents" ? [] : ["chromium"])))}
+  EOT
+  contexts = {
+    image = base == "agents" ? "target:${app}" : "target:${app}-chromium"
+  }
+  output = ["type=cacheonly"]
+}
