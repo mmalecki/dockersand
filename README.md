@@ -12,8 +12,7 @@ It's like pocket sand - it certainly won't stop anyone, but it'll definitely may
 ## Installation
 
 Prerequisites: [gVisor installed and configured as a Docker runtime](https://gvisor.dev/docs/user_guide/quick_start/docker/).
-If you would like to use SSH forwarding, configure runsc with `--host-uds=open`, and pass `--ssh` when running.
-Session D-Bus forwarding also requires `--host-uds=open`.
+If you would like to use [SSH](TBD) or [D-Bus forwarding](TBD), configure `runsc` with `--host-uds=open`.
 
 From a checkout, install into `~/.local`, without root:
 
@@ -28,10 +27,9 @@ sudo make install
 ```
 
 That installs `dockersand` in `<prefix>/bin`, which needs to be on your `PATH`, its bundled hooks in
-`<prefix>/libexec/dockersand/hooks`, and the example Dockerfiles and the egress proxy setup in `<prefix>/share/dockersand`.
+`<prefix>/libexec/dockersand/hooks`, and the example `Dockerfile`s and the egress proxy setup in `<prefix>/share/dockersand`.
 `make uninstall`, with the same `PREFIX`, removes them. `DESTDIR` stages an install, for packaging. Installing again
-replaces all of it: keep your own hooks in `~/.config/dockersand/hooks`, and copy `egress-proxy` elsewhere before
-changing its configuration.
+replaces all of it: keep your own hooks in `~/.config/dockersand/hooks`, and copy `egress-proxy` elsewhere before changing its configuration.
 
 To run dockersand straight from a checkout instead, symlink `bin/dockersand` into a directory on your `PATH`:
 
