@@ -656,9 +656,9 @@ need_value() {
 
 # Launches the sandbox: everything after the app passes through to the image
 run_app() {
-  local work_dir default_strategy=mount publish_set=0
-  # docker run arguments given on the command line
-  local -a user_args=()
+  local work_dir default_strategy=mount
+  # docker run arguments given on the command line, and -p specs
+  local -a user_args=() ports=()
 
   while (( $# )); do
     case "$1" in
@@ -684,10 +684,7 @@ run_app() {
         need_value "$@"
         # DOCKERSAND_PUBLISH separates its specs with spaces
         [[ "$2" != *[[:space:]]* ]] || die "invalid port to publish: $2"
-        # Repeatable: the first one replaces the environment's ports
-        (( publish_set )) || DOCKERSAND_PUBLISH=""
-        publish_set=1
-        export DOCKERSAND_PUBLISH="${DOCKERSAND_PUBLISH:+$DOCKERSAND_PUBLISH }$2"
+        ports+=("$2")
         shift 2
         ;;
       -e | --env)
@@ -705,6 +702,8 @@ run_app() {
       *) break ;;
     esac
   done
+  # Repeatable, and together they replace the environment's ports
+  (( ! ${#ports[@]} )) || export DOCKERSAND_PUBLISH="${ports[*]}"
   if (( ! $# )); then
     usage >&2
     exit 1
