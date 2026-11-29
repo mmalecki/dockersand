@@ -41,9 +41,25 @@ ln -s "$PWD/bin/dockersand" "$HOME/.local/bin/"
 
 Either way, dockersand finds its other files relative to where `bin/dockersand` really is, following symlinks.
 
-You will also need to build and tag the images you would like to use. The example `Dockerfile`s in `dockerfiles/` are
-`claude`, `codex`, `opencode`, `pi`, `all-agents`, `bash`, `chromium`, and a base image for them all: `agents`. To build the full suite,
-from a checkout or `<prefix>/share/dockersand`:
+You will also need the images you would like to use. The example `Dockerfile`s in `dockerfiles/` are `claude`, `codex`,
+`opencode`, `pi`, `all-agents`, `bash`, and a base image for them all: `agents`. `agents-chromium` adds Chromium to
+`agents` (see [Chromium](#chromium)), and each of the others has a `-chromium` image on it, such as `claude-chromium`.
+
+They're all published to the GitHub Container Registry, as `ghcr.io/mmalecki/dockersand/<image>`, and rebuilt weekly.
+Pull the ones you'd like, and tag them with their bare names, which their hooks go by (see
+[Per-app hooks](#per-app-hooks)):
+
+```sh
+docker pull ghcr.io/mmalecki/dockersand/claude
+docker tag ghcr.io/mmalecki/dockersand/claude claude
+```
+
+Pull and tag again to update. The published images are for amd64 only, and their user's UID is 1000, which
+[D-Bus forwarding](#session-d-bus-forwarding) needs to match yours.
+
+To build them instead, `docker buildx bake` builds and tags them all from a checkout, under the same bare names.
+`docker buildx bake <image>` builds one, along with the images it builds on. Or, from a checkout or
+`<prefix>/share/dockersand`, build them one at a time:
 
 ```sh
 docker build -t agents -f dockerfiles/Dockerfile.agents .
@@ -53,11 +69,11 @@ docker build -t codex -f dockerfiles/Dockerfile.codex .
 docker build -t opencode -f dockerfiles/Dockerfile.opencode .
 docker build -t pi -f dockerfiles/Dockerfile.pi .
 docker build -t all-agents -f dockerfiles/Dockerfile.all-agents .
-docker build -t chromium -f dockerfiles/Dockerfile.chromium .
+docker build -t agents-chromium -f dockerfiles/Dockerfile.chromium .
 ```
 
 The derived images build on `agents` by default. Pass `--build-arg BASE=<image>` to build on another image instead,
-such as `chromium`.
+such as `agents-chromium`.
 
 `dockersand` is not prescriptive - it'll work with any Docker image you supply it.
 Please note: the images do no dependency pinning due to maintenance cost. Supply your own images if that's not acceptable to you.
@@ -107,7 +123,7 @@ if it's piped in. That way their headless modes, such as `claude -p '...' | jq`,
 returns or stderr mixed in, and don't wait for input from your keyboard.
 
 The easiest way to explore the environment (without building anything) is running `dockersand run -it alpine`.
-If you've built the base images, running `dockersand run -it bash` will get you the same environment the agent images run in.
+With the `bash` image, running `dockersand run -it bash` will get you the same environment the agent images run in.
 
 ### Per-app hooks
 
@@ -119,7 +135,7 @@ For an app, dockersand runs the first of these that exists:
 
 1. `~/.config/dockersand/hooks/<app>` (or under `$XDG_CONFIG_HOME`, if set): your own hooks
 2. `<prefix>/libexec/dockersand/hooks/<app>`, or `libexec/dockersand/hooks` in a checkout: the bundled hooks,
-   for `claude`, `codex`, `opencode`, `pi` and `all-agents`
+   for `claude`, `codex`, `opencode`, `pi` and `all-agents`, and their `-chromium` images
 
 So a hook of yours replaces the bundled one of the same name, and only one hook runs. If it fails, or isn't
 executable, so does the launch.
@@ -347,13 +363,14 @@ sandbox quits, until you revoke it.
 
 ### Chromium
 
-The `chromium` image adds Debian's Chromium to `agents`. It configures `chrome-devtools-mcp` in
+The `agents-chromium` image adds Debian's Chromium to `agents`. It configures `chrome-devtools-mcp` in
 `~/.config/cd4a/config.json` to launch Chromium headless, so the MCP server needs no arguments. Chromium keeps its own
-sandbox, which needs user namespaces inside the container. To give an agent a browser, build its image on `chromium`:
+sandbox, which needs user namespaces inside the container. To give an agent a browser, run its `-chromium` image, such
+as `claude-chromium`, which is the agent's image built on `agents-chromium`:
 
 ```sh
-docker build -t chromium -f dockerfiles/Dockerfile.chromium .
-docker build --build-arg BASE=chromium -t claude -f dockerfiles/Dockerfile.claude .
+docker build -t agents-chromium -f dockerfiles/Dockerfile.chromium .
+docker build --build-arg BASE=agents-chromium -t claude-chromium -f dockerfiles/Dockerfile.claude .
 ```
 
 The image turns off the MCP server's usage statistics, and its CrUX lookups, which send the URLs of performance
@@ -442,7 +459,7 @@ dockersand run --git-strategy mount --dind bash tests/dind.sh
 Check that `chrome-devtools-mcp` drives headless Chromium with its sandbox on:
 
 ```sh
-dockersand run --git-strategy mount chromium bash tests/chromium.sh
+dockersand run --git-strategy mount agents-chromium bash tests/chromium.sh
 ```
 
 Run `bash tests/dbus.sh` to check session-bus selection, address parsing, and opt-in behavior. The test uses

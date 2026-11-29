@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run inside the chromium image: chrome-devtools-mcp must drive a headless, sandboxed Chromium.
+# Run inside the agents-chromium image: chrome-devtools-mcp must drive a headless, sandboxed Chromium.
 set -euo pipefail
 
 fixture="$(mktemp -d)"
