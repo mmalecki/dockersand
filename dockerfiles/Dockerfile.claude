@@ -1,4 +1,5 @@
 ARG BASE=agents
 FROM ${BASE}
-RUN npm install -g @anthropic-ai/claude-code
+# npm runs only the install scripts it's allowed to, and Claude Code's links its binary
+RUN npm install -g --allow-scripts=@anthropic-ai/claude-code @anthropic-ai/claude-code
 ENTRYPOINT ["claude"]
