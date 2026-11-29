@@ -27,10 +27,11 @@ trap cleanup_failed_launch EXIT
 
 # Arguments for docker run, collected by run_app and the functions it calls.
 # They also share app, the repo variables that resolve_repo sets, the
-# mount_src and mount_dst of the project mount, and io_flags: i for -i and t
-# for -t, for each given.
+# mount_src and mount_dst of the project mount, io_flags: i for -i and t for
+# -t, for each given, and copies: the --cp files.
 sandbox_args=()
 io_flags=""
+copies=()
 
 die() {
   echo "$*" >&2
@@ -245,6 +246,44 @@ make_clone() {
   clone_tmp=""
 }
 
+# Resolves each of copies to its file in the checkout, failing on any that
+# isn't one. Like cp, from PWD. Only the file's directory is resolved, so a
+# link keeps its own name in the clone, and its target's contents.
+resolve_copies() {
+  local i path dir name
+  for i in "${!copies[@]}"; do
+    path="${copies[$i]}"
+    [[ "$path" == /* ]] || path="$PWD/$path"
+    name="${path##*/}"
+    if ! dir="$(realpath -e -- "${path%/*}/" 2>/dev/null)" || [[ ! -f "$dir/$name" ]]; then
+      die "invalid file to copy: ${copies[$i]} (not a file)"
+    fi
+    if [[ "$dir" != "$rp_repo" && "$dir" != "$rp_repo"/* ]]; then
+      die "invalid file to copy: ${copies[$i]} (outside $repo)"
+    fi
+    copies[i]="$dir/$name"
+  done
+}
+
+# Copies each of copies to its path in the checkout, under the clone at $1.
+# The clone is the sandbox's, so a resumed one may hold links that lead out of
+# it: each file's directory must resolve to just its own path, and a link in
+# the file's place is replaced, not followed. The sandbox isn't running, so
+# nothing swaps them in between.
+copy_files() {
+  local src rel dir
+  for src in "${copies[@]}"; do
+    rel="${src#"$rp_repo"}"
+    dir="$1${rel%/*}"
+    if [[ "$(realpath -m -- "$dir")" != "$dir" ]]; then
+      die "refusing to copy ${rel#/}: a link in the clone leads elsewhere"
+    fi
+    mkdir -p -- "$dir"
+    # -T: onto a link to a directory, cp would copy into the directory
+    cp -T --remove-destination -- "$src" "$dir/${rel##*/}"
+  done
+}
+
 # Makes or reuses the session's clone, and mounts it in place of the checkout,
 # and the session's /tmp unless DOCKERSAND_EPHEMERAL_TMP=1
 prepare_clone() {
@@ -288,7 +327,10 @@ prepare_clone() {
     mkdir -p "$repos"
     make_clone "$clone"
   fi
-  # Untracked directories don't exist in the clone
+  # From repos, as the sandbox can swap the clone itself for a link, but not
+  # repos, whose parent isn't mounted
+  copy_files "$(realpath -- "$repos")/$repo_dir"
+  # Untracked directories don't exist in the clone, unless --cp made them
   [[ -d "$clone/$subdir" ]] || subdir=""
   mount_src="$repos"
   mount_dst="/home/work/repos"
@@ -598,6 +640,7 @@ run options:
   --session <name>       Create or resume a clone session (DOCKERSAND_SESSION)
   --git-strategy <mode>  Select clone or mount (DOCKERSAND_GIT_STRATEGY)
   --ephemeral-tmp        Don't keep a clone session's /tmp (DOCKERSAND_EPHEMERAL_TMP=1)
+  --cp <file>            Copy a file from the checkout to the same path in the clone
   --entrypoint <path>    Override the image entrypoint (DOCKERSAND_ENTRYPOINT)
   --host-gateway <name>  Name the host; empty disables (DOCKERSAND_HOST_GATEWAY)
   -p, --publish <spec>   Publish a port, on 127.0.0.1 by default (DOCKERSAND_PUBLISH)
@@ -644,6 +687,7 @@ run_app() {
         shift 2
         ;;
       --git-strategy) need_value "$@"; export DOCKERSAND_GIT_STRATEGY="$2"; shift 2 ;;
+      --cp) need_value "$@"; copies+=("$2"); shift 2 ;;
       --entrypoint) need_value "$@"; export DOCKERSAND_ENTRYPOINT="$2"; shift 2 ;;
       --host-gateway) need_value "$@"; export DOCKERSAND_HOST_GATEWAY="$2"; shift 2 ;;
       -p | --publish)
@@ -684,8 +728,10 @@ run_app() {
   check_opt_ins
   resolve_repo
 
-  # Before prepare_clone, so an invalid port doesn't leave a session behind
+  # Before prepare_clone, so an invalid port or file doesn't leave a session
+  # behind
   publish_args
+  resolve_copies
 
   work_dir="/home/work/repos/$repo_dir"
   mount_src="$rp_repo"
@@ -701,6 +747,8 @@ run_app() {
       if [[ -n "${DOCKERSAND_SESSION:-}" ]]; then
         die "DOCKERSAND_SESSION needs DOCKERSAND_GIT_STRATEGY=clone"
       fi
+      # The sandbox has the checkout's files already
+      (( ! ${#copies[@]} )) || die "--cp needs DOCKERSAND_GIT_STRATEGY=clone"
       ;;
     *) die "unknown DOCKERSAND_GIT_STRATEGY: $DOCKERSAND_GIT_STRATEGY (expected mount or clone)" ;;
   esac

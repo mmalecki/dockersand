@@ -80,6 +80,7 @@ and `0`, `false` or nothing for off; any other value is an error, rather than a 
 | --- | --- | --- |
 | `--session <name>` | `DOCKERSAND_SESSION=<name>` | Create or resume a named clone session |
 | `--git-strategy <mode>` | `DOCKERSAND_GIT_STRATEGY=<mode>` | Select `clone` or `mount` |
+| `--cp <file>` | — | Copy a file from the checkout to the same path in the clone |
 | `--entrypoint <path>` | `DOCKERSAND_ENTRYPOINT=<path>` | Override the image entrypoint |
 | `--host-gateway <name>` | `DOCKERSAND_HOST_GATEWAY=<name>` | Name the host; `''` disables the mapping |
 | `-p`, `--publish <spec>` | `DOCKERSAND_PUBLISH='<spec> ...'` | Publish a port, on `127.0.0.1` by default |
@@ -170,6 +171,14 @@ so sandboxes started from the same checkout don't share anything. The clone star
 your remotes, and is independent of the working copy. Bring the work back from your sandbox:
 
     git fetch ~/.local/state/dockersand/sessions/<checkout>/<session>/repos/<repo-name> <branch>
+
+`--cp <file>` copies a file from your checkout to the same path in the clone, for files the clone lacks, such as an
+untracked `.env`. Like `cp`, it takes the path from the directory you're in. Repeat it for more files. It takes only
+files in the checkout, and a link is copied as the file it leads to. Each launch with `--cp` copies the file again,
+over the clone's, and the copy stays in the session. `--cp` doesn't check `.gitignore`: a file the clone doesn't
+ignore shows up there as a change, which the sandbox could commit. It needs the clone strategy, since in mount mode
+the sandbox has your files already. The sandbox could leave links in the clone that lead anywhere on the host, so
+`--cp` replaces a link in the file's place, and refuses to copy through a linked directory.
 
 New clones preserve all fetch and push URLs for each remote, including separate push destinations.
 Host `insteadOf` and `pushInsteadOf` rules are resolved when the session is created, so the URLs work without
