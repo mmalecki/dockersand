@@ -45,6 +45,11 @@ make_repo() {
     commit -q --allow-empty -m initial
 }
 
+# The name of the directory under sessions/ that holds checkout $1's sessions
+checkout_name() {
+  printf '%s-%s' "${1##*/}" "$(printf %s "$(realpath "$1")" | sha256sum | cut -c1-8)"
+}
+
 # A docker that captures the docker run argv, so no daemon is needed
 install_fake_docker() {
   cat >"$fixture/bin/docker" <<'EOF'

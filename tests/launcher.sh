@@ -99,7 +99,7 @@ test_clone_uses_host_checkout_identity() {
   run_sandbox DOCKERSAND_GIT_STRATEGY=clone DOCKERSAND_SESSION=identity
   assert_identity 'Local Name' local@example.test
   assert_arg io.dockersand.session=identity
-  checkout_name="$(basename "$repo")-$(printf %s "$(realpath "$repo")" | sha256sum | cut -c1-8)"
+  checkout_name="$(checkout_name "$repo")"
   session_dir="$XDG_STATE_HOME/dockersand/sessions/$checkout_name/identity"
   assert_arg "io.dockersand.directory=$session_dir"
   echo 'PASS: clone strategy uses the host checkout identity'
@@ -935,7 +935,7 @@ test_mount_quotes_odd_project_directory() {
 test_clone_quotes_odd_state_directory() {
   run_sandbox DOCKERSAND_GIT_STRATEGY=clone DOCKERSAND_SESSION=weird
   assert_no_arg_matching '-v*'
-  checkout_name="$weird-$(printf %s "$real" | sha256sum | cut -c1-8)"
+  checkout_name="$(checkout_name "$repo")"
   assert_arg "type=bind,\"src=${XDG_STATE_HOME//\"/\"\"}/dockersand/sessions/${checkout_name//\"/\"\"}/weird/repos\",\"dst=/home/work/repos\""
   assert_arg "type=bind,\"src=${XDG_STATE_HOME//\"/\"\"}/dockersand/sessions/${checkout_name//\"/\"\"}/weird/tmp\",\"dst=/tmp\""
   echo 'PASS: clone strategy quotes a state directory with : , and "'
