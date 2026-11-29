@@ -143,6 +143,102 @@ test_clone_holds_only_committed_history() {
   echo 'PASS: clones hold committed history only, including a detached worktree HEAD'
 }
 
+# Launches like run_sandbox, from the repo's subdirectory $1
+run_sandbox_in() {
+  local repo="$repo/$1"
+  shift
+  run_sandbox "$@"
+}
+
+# Fails unless the clone's file $1 is a regular file holding $2
+assert_copied() {
+  [[ -f "$clone/$1" && ! -L "$clone/$1" && "$(<"$clone/$1")" == "$2" ]] || fail "$1 not copied into the clone"
+}
+
+# Sets clone, the copies session's, for the next test
+test_cp_copies_files_to_their_paths_in_the_clone() {
+  local work_dir
+  mkdir -p "$repo/tracked" "$repo/untracked/deeper"
+  touch "$repo/tracked/committed"
+  git -C "$repo" add tracked/committed
+  git -C "$repo" -c user.name=Fixture -c user.email=fixture@example.test commit -q -m 'Tracked directory'
+  echo root >"$repo/.env"
+  echo tracked >"$repo/tracked/.env"
+  echo deeper >"$repo/untracked/deeper/.env"
+  echo linked >"$fixture/link-target"
+  ln -s "$fixture/link-target" "$repo/linked.env"
+  run_sandbox DOCKERSAND_GIT_STRATEGY=clone --session copies --cp .env --cp tracked/.env --cp linked.env test env
+  clone="$XDG_STATE_HOME/dockersand/sessions/$checkout_name/copies/repos/$(basename "$repo")"
+  assert_copied .env root
+  assert_copied tracked/.env tracked
+  # A link is copied as its target, under its own name
+  assert_copied linked.env linked
+
+  # From the subdirectory, and again on resuming: each launch copies anew
+  echo changed >"$repo/.env"
+  echo changed >"$repo/tracked/.env"
+  run_sandbox_in tracked DOCKERSAND_GIT_STRATEGY=clone --session copies --cp .env --cp ../.env test env
+  assert_copied .env changed
+  assert_copied tracked/.env changed
+
+  # An untracked directory the clone lacks, which --cp makes, so the sandbox
+  # starts in it
+  work_dir="/home/work/repos/$(basename "$repo")/untracked/deeper"
+  run_sandbox_in untracked/deeper DOCKERSAND_GIT_STRATEGY=clone --session copies --cp "$repo/untracked/deeper/.env" test env
+  assert_copied untracked/deeper/.env deeper
+  assert_arg "$work_dir/"
+  echo 'PASS: --cp copies files to their paths in the clone, from the current directory, on every launch'
+}
+
+# Links the sandbox could leave in the clone, leading to $fixture/victim
+test_cp_follows_no_links_in_the_clone() {
+  mkdir "$fixture/victim"
+  ln -sfn "$fixture/victim/.env" "$clone/.env"
+  run_sandbox DOCKERSAND_GIT_STRATEGY=clone --session copies --cp .env test env
+  assert_copied .env changed
+  ln -sfn "$fixture/victim" "$clone/.env"
+  run_sandbox DOCKERSAND_GIT_STRATEGY=clone --session copies --cp .env test env
+  assert_copied .env changed
+
+  rm -r "$clone/tracked"
+  ln -s "$fixture/victim" "$clone/tracked"
+  expect_rejected DOCKERSAND_GIT_STRATEGY=clone run --session copies --cp tracked/.env test env
+  grep -Fq 'refusing to copy tracked/.env' "$fixture/stderr" || fail 'missing diagnostic for a linked directory'
+  # A directory to make, under a link
+  rm -r "$clone/untracked"
+  ln -s "$fixture/victim" "$clone/untracked"
+  expect_rejected DOCKERSAND_GIT_STRATEGY=clone run --session copies --cp untracked/deeper/.env test env
+
+  # The clone itself, swapped for a link
+  mv "$clone" "$clone.moved"
+  ln -s "$fixture/victim" "$clone"
+  expect_rejected DOCKERSAND_GIT_STRATEGY=clone run --session copies --cp .env test env
+  [[ -z "$(ls -A "$fixture/victim")" ]] || fail "--cp wrote through a link: $(ls -A "$fixture/victim")"
+  echo 'PASS: --cp replaces a link in the place of the file, and refuses links on the way to it'
+}
+
+test_invalid_copies_rejected() {
+  local path
+  for path in missing tracked tracked/ . ../link-target "$fixture/link-target"; do
+    expect_rejected DOCKERSAND_GIT_STRATEGY=clone DOCKERSAND_SESSION=badcopy run --cp "$path" test env
+    grep -Fq "invalid file to copy: $path" "$fixture/stderr" || fail "missing diagnostic for --cp $path"
+  done
+  [[ ! -e "$XDG_STATE_HOME/dockersand/sessions/$checkout_name/badcopy" ]] ||
+    fail 'invalid file to copy left a session behind'
+  # In mount mode too, though there's nothing to copy
+  expect_rejected run --cp missing test env
+  echo 'PASS: files that are missing, not files, or outside the repo are rejected'
+}
+
+# Like --ephemeral-tmp: mount mode has what it asks for already
+test_cp_does_nothing_in_mount_mode() {
+  run_sandbox
+  cp "$FAKE_DOCKER_ARGS_FILE" "$fixture/mount-args"
+  run_sandbox --cp .env --cp tracked/.env test env
+  cmp -s "$fixture/mount-args" "$FAKE_DOCKER_ARGS_FILE" || fail '--cp changed a mount mode launch'
+  echo 'PASS: --cp launches mount mode as it would without it'
+}
+
 test_ephemeral_tmp_skips_session_tmp() {
   cp "$FAKE_DOCKER_ARGS_FILE" "$fixture/persistent-tmp-args"
   touch "$session_dir/tmp/scratch"
@@ -198,7 +294,7 @@ test_invalid_sessions_rejected() {
 
 test_valued_switches_need_values() {
   local option suffix argv
-  for option in --session --git-strategy --entrypoint --host-gateway -p --publish -e --env; do
+  for option in --session --git-strategy --cp --entrypoint --host-gateway -p --publish -e --env; do
     for suffix in '' '--ssh test' '-it test'; do
       read -ra argv <<<"$suffix"
       expect_rejected run "$option" "${argv[@]}"
@@ -660,7 +756,7 @@ test_dind_switch_matches_environment() {
 
 test_switches_after_app_pass_through() {
   local app_args i
-  app_args=(--dind --dbus --gcloud --gh --ssh --egress --ephemeral-tmp --session 'two words' --git-strategy mount --entrypoint /bin/bash --host-gateway '' -p 80 -e FOO=bar -i -t -it)
+  app_args=(--dind --dbus --gcloud --gh --ssh --egress --ephemeral-tmp --session 'two words' --git-strategy mount --cp .env --entrypoint /bin/bash --host-gateway '' -p 80 -e FOO=bar -i -t -it)
   run_sandbox test "${app_args[@]}"
   assert_arg --runtime=runsc
   assert_no_arg DOCKERSAND_DIND=1
@@ -886,6 +982,10 @@ test_ephemeral_tmp_skips_session_tmp
 test_session_switch_resumes_clone
 test_resume_hint_repeats_stdin_and_tty
 test_clone_holds_only_committed_history
+test_cp_copies_files_to_their_paths_in_the_clone
+test_cp_follows_no_links_in_the_clone
+test_invalid_copies_rejected
+test_cp_does_nothing_in_mount_mode
 test_invalid_sessions_rejected
 test_valued_switches_need_values
 test_entrypoint_and_host_gateway_switches
