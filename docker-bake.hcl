@@ -49,10 +49,22 @@ target "agents-chromium" {
   tags = [tag("agents-chromium")]
 }
 
+# Not a variable, which the environment could change
+function "apps" {
+  params = []
+  result = ["bash", "claude", "codex", "opencode", "pi", "all-agents"]
+}
+
+# The image of app on base: <app> on `agents`, <app>-chromium on `agents-chromium`
+function "app_image" {
+  params = [app, base]
+  result = base == "agents" ? app : "${app}-chromium"
+}
+
 target "apps" {
-  name = base == "agents" ? app : "${app}-chromium"
+  name = app_image(app, base)
   matrix = {
-    app = ["bash", "claude", "codex", "opencode", "pi", "all-agents"]
+    app = apps()
     base = ["agents", "agents-chromium"]
   }
   inherits = ["image"]
@@ -63,7 +75,7 @@ target "apps" {
   contexts = {
     (base) = "target:${base}"
   }
-  tags = [tag(base == "agents" ? app : "${app}-chromium")]
+  tags = [tag(app_image(app, base))]
 }
 
 # The commands an app's image runs, by app
@@ -78,9 +90,9 @@ function "commands" {
 # an optional dependency it couldn't fetch, fails the run instead of getting
 # published. Not in the default group, and what they build isn't kept.
 target "checks" {
-  name = base == "agents" ? "check-${app}" : "check-${app}-chromium"
+  name = "check-${app_image(app, base)}"
   matrix = {
-    app = ["bash", "claude", "codex", "opencode", "pi", "all-agents"]
+    app = apps()
     base = ["agents", "agents-chromium"]
   }
   dockerfile-inline = <<-EOT
@@ -88,7 +100,7 @@ target "checks" {
     RUN ${join(" && ", formatlist("%s --version", concat(commands(app), base == "agents" ? [] : ["chromium"])))}
   EOT
   contexts = {
-    image = base == "agents" ? "target:${app}" : "target:${app}-chromium"
+    image = "target:${app_image(app, base)}"
   }
   output = ["type=cacheonly"]
 }
