@@ -135,8 +135,7 @@ test_clone_holds_only_committed_history() {
   git -C "$repo" worktree add -q --detach "$fixture/detached"
   git -C "$fixture/detached" commit -q --allow-empty -m 'Detached only'
   detached="$(git -C "$fixture/detached" rev-parse HEAD)"
-  (cd "$fixture/detached" && DOCKERSAND_GIT_STRATEGY=clone DOCKERSAND_SESSION=detached "$launcher" run test env) \
-    2>"$fixture/stderr" || { cat "$fixture/stderr" >&2; fail 'launch from a detached worktree failed'; }
+  (repo="$fixture/detached"; run_sandbox DOCKERSAND_GIT_STRATEGY=clone DOCKERSAND_SESSION=detached)
   clone="$(echo "$XDG_STATE_HOME"/dockersand/sessions/detached-*/detached/repos/detached)"
   [[ "$(git -C "$clone" rev-parse HEAD)" == "$detached" ]] || fail 'clone is not at the detached HEAD'
   git -C "$repo" worktree remove --force "$fixture/detached"
@@ -378,8 +377,7 @@ test_failed_launch_removes_only_its_new_session() {
   [[ -d "$session_dir/repos/$(basename "$repo")/.git" ]] || fail 'failed launch removed a session it resumed'
   # The only session of a checkout takes the checkout's directory with it
   make_repo "$fixture/lonely"
-  (cd "$fixture/lonely" && ! DOCKERSAND_GIT_STRATEGY=clone "$launcher" run --egress test 2>/dev/null) ||
-    fail 'launch without a proxy succeeded'
+  (repo="$fixture/lonely"; expect_rejected DOCKERSAND_GIT_STRATEGY=clone run --egress test)
   [[ -z "$(find "$sessions" -maxdepth 1 -name 'lonely-*')" ]] || fail 'failed launch left an empty checkout directory'
   [[ -z "$(find "$XDG_STATE_HOME/dockersand" -maxdepth 1 -name 'clone.tmp.*')" ]] || fail 'failed launch left a temporary clone'
   echo 'PASS: a failed launch removes the session it created, and no other'
@@ -388,9 +386,9 @@ test_failed_launch_removes_only_its_new_session() {
 test_opt_in_values() {
   local var value
   run_sandbox DOCKERSAND_EGRESS=1 FAKE_EGRESS_PROXY=1
-  cp "$FAKE_DOCKER_ARGS_FILE" "$fixture/on-args"
-  run_sandbox DOCKERSAND_EGRESS=true FAKE_EGRESS_PROXY=1
-  cmp -s "$fixture/on-args" "$FAKE_DOCKER_ARGS_FILE" || fail 'true differs from 1'
+  expect_same_launch DOCKERSAND_EGRESS=true FAKE_EGRESS_PROXY=1
+  # A switch replaces whatever the environment held
+  expect_same_launch DOCKERSAND_EGRESS=yes FAKE_EGRESS_PROXY=1 --egress test env
   run_sandbox
   for value in '' 0 false; do
     expect_same_launch "DOCKERSAND_EGRESS=$value" "DOCKERSAND_DIND=$value" "DOCKERSAND_SSH=$value" FAKE_EGRESS_PROXY=1
@@ -401,9 +399,6 @@ test_opt_in_values() {
       grep -Fq "invalid DOCKERSAND_$var" "$fixture/stderr" || fail "missing diagnostic for DOCKERSAND_$var=$value"
     done
   done
-  # A switch replaces whatever the environment held
-  run_sandbox DOCKERSAND_EGRESS=yes FAKE_EGRESS_PROXY=1 --egress test env
-  cmp -s "$fixture/on-args" "$FAKE_DOCKER_ARGS_FILE" || fail '--egress did not override an invalid value'
   echo 'PASS: opt-ins take 1/true and 0/false/empty, and reject anything else'
 }
 
