@@ -79,14 +79,10 @@ run_sandbox DOCKERSAND_DBUS=1 \
 assert_forwarded "$socket"
 echo 'PASS: select a usable filesystem socket from an address list'
 
-for address in '' unset; do
-  if [[ "$address" == unset ]]; then
-    run_sandbox DOCKERSAND_DBUS=1 "XDG_RUNTIME_DIR=$fixture/runtime"
-  else
-    run_sandbox DOCKERSAND_DBUS=1 DBUS_SESSION_BUS_ADDRESS= "XDG_RUNTIME_DIR=$fixture/runtime"
-  fi
-  assert_forwarded "$socket"
-done
+run_sandbox DOCKERSAND_DBUS=1 "XDG_RUNTIME_DIR=$fixture/runtime"
+assert_forwarded "$socket"
+run_sandbox DOCKERSAND_DBUS=1 DBUS_SESSION_BUS_ADDRESS= "XDG_RUNTIME_DIR=$fixture/runtime"
+assert_forwarded "$socket"
 echo 'PASS: runtime directory fallback for unset and empty addresses'
 
 touch "$fixture/regular-file"
