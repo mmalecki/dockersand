@@ -45,6 +45,11 @@ make_repo() {
     commit -q --allow-empty -m initial
 }
 
+# The name of the directory under sessions/ that holds checkout $1's sessions
+checkout_name() {
+  printf '%s-%s' "${1##*/}" "$(printf %s "$(realpath "$1")" | sha256sum | cut -c1-8)"
+}
+
 # A docker that captures the docker run argv, so no daemon is needed
 install_fake_docker() {
   cat >"$fixture/bin/docker" <<'EOF'
@@ -89,6 +94,13 @@ run_sandbox() {
   (cd "$repo" && env "${env_args[@]}" "$launcher" run "${cli_args[@]}") \
     </dev/null 2>"$fixture/stderr" || { cat "$fixture/stderr" >&2; fail "launcher failed: $*"; }
   mapfile -d '' -t args <"$FAKE_DOCKER_ARGS_FILE"
+}
+
+# Like run_sandbox, but expect exactly the previous launch's docker argv.
+expect_same_launch() {
+  cp "$FAKE_DOCKER_ARGS_FILE" "$fixture/previous-args"
+  run_sandbox "$@"
+  cmp -s "$fixture/previous-args" "$FAKE_DOCKER_ARGS_FILE" || fail "docker run arguments changed for: $*"
 }
 
 # Fails unless the launcher, given "[NAME=value...] [its arguments]", refuses

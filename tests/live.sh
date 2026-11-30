@@ -47,7 +47,7 @@ echo original >"$repo/tracked"
 git -C "$repo" add tracked
 git -C "$repo" commit -qm 'Add a tracked file'
 branch="$(git -C "$repo" symbolic-ref --short HEAD)"
-checkout="repo-$(printf %s "$(realpath "$repo")" | sha256sum | cut -c1-8)"
+checkout="$(checkout_name "$repo")"
 # Holds a sandbox open until release creates /tmp/go, the session's on the host
 hold='until [ -e /tmp/go ]; do sleep 0.2; done'
 

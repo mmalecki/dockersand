@@ -79,14 +79,10 @@ run_sandbox DOCKERSAND_DBUS=1 \
 assert_forwarded "$socket"
 echo 'PASS: select a usable filesystem socket from an address list'
 
-for address in '' unset; do
-  if [[ "$address" == unset ]]; then
-    run_sandbox DOCKERSAND_DBUS=1 "XDG_RUNTIME_DIR=$fixture/runtime"
-  else
-    run_sandbox DOCKERSAND_DBUS=1 DBUS_SESSION_BUS_ADDRESS= "XDG_RUNTIME_DIR=$fixture/runtime"
-  fi
-  assert_forwarded "$socket"
-done
+run_sandbox DOCKERSAND_DBUS=1 "XDG_RUNTIME_DIR=$fixture/runtime"
+assert_forwarded "$socket"
+run_sandbox DOCKERSAND_DBUS=1 DBUS_SESSION_BUS_ADDRESS= "XDG_RUNTIME_DIR=$fixture/runtime"
+assert_forwarded "$socket"
 echo 'PASS: runtime directory fallback for unset and empty addresses'
 
 touch "$fixture/regular-file"
@@ -109,10 +105,8 @@ assert_forwarded "$socket"
 assert_arg "type=bind,\"src=$fixture/ssh-agent.sock\",\"dst=/run/dockersand/ssh-agent.sock\""
 echo 'PASS: D-Bus and SSH forwarding work together'
 
-cp "$FAKE_DOCKER_ARGS_FILE" "$fixture/forwarding-args"
-run_sandbox DOCKERSAND_DBUS=0 DOCKERSAND_SSH=0 "DBUS_SESSION_BUS_ADDRESS=unix:path=$socket" \
+expect_same_launch DOCKERSAND_DBUS=0 DOCKERSAND_SSH=0 "DBUS_SESSION_BUS_ADDRESS=unix:path=$socket" \
   "SSH_AUTH_SOCK=$fixture/ssh-agent.sock" --ssh --dbus -- test env
-cmp -s "$fixture/forwarding-args" "$FAKE_DOCKER_ARGS_FILE" || fail 'forwarding switches differ from environment opt-ins'
 echo 'PASS: --ssh and --dbus combine and override environment opt-outs'
 
 make_repo "$repo"
