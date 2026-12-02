@@ -3,8 +3,10 @@ FROM ${BASE}
 
 USER root
 RUN apt update -y \
- && apt install -y --no-install-recommends chromium fonts-liberation \
+ && apt install -y --no-install-recommends chromium firefox-esr firefox-geckodriver fonts-liberation \
  && rm -rf /var/lib/apt/lists/*
+# firefox-mcp and geckodriver look for `firefox` on PATH; Debian only ships firefox-esr
+RUN ln -s /usr/bin/firefox-esr /usr/local/bin/firefox
 USER work:work
 
 # chrome-devtools-mcp only looks for Google Chrome by default, and the sandbox has no display.
@@ -15,3 +17,7 @@ RUN mkdir -p /home/work/.config/cd4a \
 RUN npm install -g chrome-devtools-mcp
 # Developer privacy: never send chrome-devtools-mcp usage statistics
 ENV CHROME_DEVTOOLS_MCP_NO_USAGE_STATISTICS=1
+
+# mozilla/firefox-mcp drives the system Firefox over WebDriver BiDi, and the sandbox has no display
+RUN npm install -g @mozilla/firefox-mcp
+ENV FIREFOX_HEADLESS=true

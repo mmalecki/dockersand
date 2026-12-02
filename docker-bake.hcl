@@ -42,7 +42,7 @@ target "agents" {
 
 target "agents-chromium" {
   inherits = ["image"]
-  dockerfile = "dockerfiles/Dockerfile.chromium"
+  dockerfile = "dockerfiles/Dockerfile.browsers"
   contexts = {
     agents = "target:agents"
   }
@@ -97,7 +97,7 @@ target "checks" {
   }
   dockerfile-inline = <<-EOT
     FROM image
-    RUN ${join(" && ", formatlist("%s --version", concat(commands(app), base == "agents" ? [] : ["chromium"])))}
+    RUN ${join(" && ", formatlist("%s --version", concat(commands(app), base == "agents" ? [] : ["chromium", "firefox-esr"])))}
   EOT
   contexts = {
     image = "target:${app_image(app, base)}"
