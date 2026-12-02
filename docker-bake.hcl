@@ -1,5 +1,5 @@
-# Builds every image in dockerfiles/: `agents`, `agents-chromium` on it, and
-# each app twice, as <app> on `agents` and <app>-chromium on `agents-chromium`.
+# Builds every image in dockerfiles/: `agents`, `agents-browsers` on it, and
+# each app twice, as <app> on `agents` and <app>-browsers on `agents-browsers`.
 # Each image builds on its base from the same run, never on a stale copy.
 
 # Tags the images go under, before their names: empty for bare names, such as
@@ -23,7 +23,7 @@ function "tag" {
 }
 
 group "default" {
-  targets = ["agents", "agents-chromium", "apps"]
+  targets = ["agents", "agents-browsers", "apps"]
 }
 
 target "image" {
@@ -40,13 +40,13 @@ target "agents" {
   tags = [tag("agents")]
 }
 
-target "agents-chromium" {
+target "agents-browsers" {
   inherits = ["image"]
   dockerfile = "dockerfiles/Dockerfile.browsers"
   contexts = {
     agents = "target:agents"
   }
-  tags = [tag("agents-chromium")]
+  tags = [tag("agents-browsers")]
 }
 
 # Not a variable, which the environment could change
@@ -55,17 +55,17 @@ function "apps" {
   result = ["bash", "claude", "codex", "opencode", "pi", "all-agents"]
 }
 
-# The image of app on base: <app> on `agents`, <app>-chromium on `agents-chromium`
+# The image of app on base: <app> on `agents`, <app>-browsers on `agents-browsers`
 function "app_image" {
   params = [app, base]
-  result = base == "agents" ? app : "${app}-chromium"
+  result = base == "agents" ? app : "${app}-browsers"
 }
 
 target "apps" {
   name = app_image(app, base)
   matrix = {
     app = apps()
-    base = ["agents", "agents-chromium"]
+    base = ["agents", "agents-browsers"]
   }
   inherits = ["image"]
   dockerfile = "dockerfiles/Dockerfile.${app}"
@@ -93,7 +93,7 @@ target "checks" {
   name = "check-${app_image(app, base)}"
   matrix = {
     app = apps()
-    base = ["agents", "agents-chromium"]
+    base = ["agents", "agents-browsers"]
   }
   dockerfile-inline = <<-EOT
     FROM image
