@@ -14,10 +14,9 @@ USER work:work
 RUN mkdir -p /home/work/.config/cd4a \
  && printf '%s\n' '{"executablePath": "/usr/bin/chromium", "headless": true, "performanceCrux": false}' \
     > /home/work/.config/cd4a/config.json
-RUN npm install -g chrome-devtools-mcp
 # Developer privacy: never send chrome-devtools-mcp usage statistics
 ENV CHROME_DEVTOOLS_MCP_NO_USAGE_STATISTICS=1
+ENV FIREFOX_HEADLESS=true
 
 # mozilla/firefox-mcp drives the system Firefox over WebDriver BiDi, and the sandbox has no display
-RUN npm install -g @mozilla/firefox-mcp
-ENV FIREFOX_HEADLESS=true
+RUN npm install -g chrome-devtools-mcp @mozilla/firefox-mcp
