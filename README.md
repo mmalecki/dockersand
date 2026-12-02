@@ -42,8 +42,9 @@ ln -s "$PWD/bin/dockersand" "$HOME/.local/bin/"
 Either way, dockersand finds its other files relative to where `bin/dockersand` really is, following symlinks.
 
 You will also need the images you would like to use. The example `Dockerfile`s in `dockerfiles/` are `claude`, `codex`,
-`opencode`, `pi`, `all-agents`, `bash`, and a base image for them all: `agents`. `agents-chromium` adds Chromium to
-`agents` (see [Chromium](#chromium)), and each of the others has a `-chromium` image on it, such as `claude-chromium`.
+`opencode`, `pi`, `all-agents`, `bash`, and a base image for them all: `agents`. `agents-chromium` adds Chromium and
+Firefox to `agents` (see [Browsers](#browsers)), and each of the others has a `-chromium` image on it, such as
+`claude-chromium`.
 
 They're all published to the GitHub Container Registry, as `ghcr.io/mmalecki/dockersand/<image>`, and rebuilt weekly.
 Pull the ones you'd like, and tag them with their bare names, which their hooks go by (see
@@ -69,7 +70,7 @@ docker build -t codex -f dockerfiles/Dockerfile.codex .
 docker build -t opencode -f dockerfiles/Dockerfile.opencode .
 docker build -t pi -f dockerfiles/Dockerfile.pi .
 docker build -t all-agents -f dockerfiles/Dockerfile.all-agents .
-docker build -t agents-chromium -f dockerfiles/Dockerfile.chromium .
+docker build -t agents-chromium -f dockerfiles/Dockerfile.browsers .
 ```
 
 The derived images build on `agents` by default. Pass `--build-arg BASE=<image>` to build on another image instead,
@@ -361,19 +362,21 @@ The token is read once, at launch, so changes to the host's login, such as `gh a
 next launch. It carries every scope of your host login, and the sandbox can read it, so it stays usable after the
 sandbox quits, until you revoke it.
 
-### Chromium
+### Browsers
 
-The `agents-chromium` image adds Debian's Chromium to `agents`. It configures `chrome-devtools-mcp` in
-`~/.config/cd4a/config.json` to launch Chromium headless, so the MCP server needs no arguments. Chromium keeps its own
-sandbox, which needs user namespaces inside the container. To give an agent a browser, run its `-chromium` image, such
-as `claude-chromium`, which is the agent's image built on `agents-chromium`:
+The `agents-chromium` image adds Debian's Chromium and Firefox (`firefox-esr`) to `agents`. It configures
+`chrome-devtools-mcp` in `~/.config/cd4a/config.json` to launch Chromium headless, so that MCP server needs no
+arguments, and installs `@mozilla/firefox-mcp` (from [mozilla/firefox-mcp](https://github.com/mozilla/firefox-mcp)) to
+drive Firefox headless via `FIREFOX_HEADLESS=true`, with `firefox-geckodriver` for its WebDriver sessions. The browsers
+keep their own sandboxes, which need user namespaces inside the container. To give an agent a browser, run its
+`-chromium` image, such as `claude-chromium`, which is the agent's image built on `agents-chromium`:
 
 ```sh
-docker build -t agents-chromium -f dockerfiles/Dockerfile.chromium .
+docker build -t agents-chromium -f dockerfiles/Dockerfile.browsers .
 docker build --build-arg BASE=agents-chromium -t claude-chromium -f dockerfiles/Dockerfile.claude .
 ```
 
-The image turns off the MCP server's usage statistics, and its CrUX lookups, which send the URLs of performance
+The image turns off `chrome-devtools-mcp`'s usage statistics, and its CrUX lookups, which send the URLs of performance
 traces to Google.
 
 ### Session D-Bus forwarding
