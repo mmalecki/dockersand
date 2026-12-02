@@ -28,8 +28,7 @@ sudo make install
 
 That installs `dockersand` in `<prefix>/bin`, which needs to be on your `PATH`, its bundled hooks in
 `<prefix>/libexec/dockersand/hooks`, and the example `Dockerfile`s and the egress proxy setup in `<prefix>/share/dockersand`.
-`make uninstall`, with the same `PREFIX`, removes them. `DESTDIR` stages an install, for packaging. Installing again
-replaces all of it: keep your own hooks in `~/.config/dockersand/hooks`, and copy `egress-proxy` elsewhere before changing its configuration.
+`make uninstall`, with the same `PREFIX`, removes them.
 
 To run dockersand straight from a checkout instead, symlink `bin/dockersand` into a directory on your `PATH`:
 
@@ -55,27 +54,6 @@ docker tag ghcr.io/mmalecki/dockersand/claude claude
 Pull and tag again to update. The published images are for amd64 only, and their user's UID is 1000, which
 [D-Bus forwarding](#session-d-bus-forwarding) needs to match yours.
 
-To build them instead, `docker buildx bake` builds and tags them all from a checkout, under the same bare names.
-`docker buildx bake <image>` builds one, along with the images it builds on. Or, from a checkout or
-`<prefix>/share/dockersand`, build them one at a time:
-
-```sh
-docker build -t agents -f dockerfiles/Dockerfile.agents .
-docker build -t bash -f dockerfiles/Dockerfile.bash .
-docker build -t claude -f dockerfiles/Dockerfile.claude .
-docker build -t codex -f dockerfiles/Dockerfile.codex .
-docker build -t opencode -f dockerfiles/Dockerfile.opencode .
-docker build -t pi -f dockerfiles/Dockerfile.pi .
-docker build -t all-agents -f dockerfiles/Dockerfile.all-agents .
-docker build -t agents-chromium -f dockerfiles/Dockerfile.chromium .
-```
-
-The derived images build on `agents` by default. Pass `--build-arg BASE=<image>` to build on another image instead,
-such as `agents-chromium`.
-
-`dockersand` is not prescriptive - it'll work with any Docker image you supply it.
-Please note: the images do no dependency pinning due to maintenance cost. Supply your own images if that's not acceptable to you.
-
 ## Usage
 
 ```sh
@@ -85,6 +63,16 @@ dockersand run [options] [--] <app> [app-args...]
 launches a Docker container from an image tagged `<app>`, mounting the repository (or directory, if
 outside a git repo) you are in at `/home/work/repos/<repo-name>` (where `repo-name` is the name of the top-level repository directory).
 If you are in a repository subdirectory, it drops you into the same one in the sandbox as well.
+
+You can give it a try without building any images:
+
+```sh
+mkdir dockersand-test
+cd dockersand-test
+git init && touch .gitignore && git add .gitignore && git commit -m '.gitignore'
+dockersand run --entrypoint sh -it alpine/git
+# Go exploring - you'll find your repository, remotes copied, but not much else on the machine.
+```
 
 Options go before the app name. Arguments after the app name pass through unchanged.
 Each option overrides its environment variable, where it has one. The on/off variables take `1` or `true` for on,
@@ -427,6 +415,24 @@ A spec without a host port, like `3000`, gets a random one; `docker port <contai
 
 `DOCKERSAND_PUBLISH` takes space-separated specs. Any `-p` replaces them all. Publishing doesn't work with
 `--egress`, since the sandbox's network has no route to the host.
+
+### Building agent images
+Use `docker buildx bake [<image>]` to build agent images shipped with Dockersand from a checkout, with an 
+optional `<image>` specified.
+
+Alternatively, from a checkout or `<prefix>/share/dockersand`, build them one at a time (starting with `agents`
+they all depend on by default):
+
+```sh
+docker build -t agents -f dockerfiles/Dockerfile.agents .
+docker build -t <image> -f dockerfiles/Dockerfile.<image> .
+```
+
+
+Pass `--build-arg BASE=<image>` to build on another image instead, such as `agents-chromium`.
+
+`dockersand` is not prescriptive - it'll work with any Docker image you supply it.
+Please note: the images do no dependency pinning due to maintenance cost. Supply your own images if that's not acceptable to you.
 
 ## Alternatives
 There are scores of us, dozens even! If you are looking for agent isolation
