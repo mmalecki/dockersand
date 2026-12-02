@@ -3,9 +3,9 @@ FROM ${BASE}
 
 USER root
 RUN apt update -y \
- && apt install -y --no-install-recommends chromium firefox-esr firefox-geckodriver fonts-liberation \
+ && apt install -y --no-install-recommends chromium firefox-esr fonts-liberation \
  && rm -rf /var/lib/apt/lists/*
-# firefox-mcp and geckodriver look for `firefox` on PATH; Debian only ships firefox-esr
+# firefox-mcp looks for `firefox` on PATH; Debian only ships firefox-esr
 RUN ln -s /usr/bin/firefox-esr /usr/local/bin/firefox
 USER work:work
 
