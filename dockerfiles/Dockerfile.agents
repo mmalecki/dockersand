@@ -53,6 +53,18 @@ RUN terraform_version="${TERRAFORM_VERSION#v}" \
 # Passes Terraform the token from `--gcloud`
 COPY --chmod=755 dockerfiles/terraform-gcloud.sh /usr/local/bin/terraform
 
+ARG BEADS_VERSION=v1.3.4
+RUN beads_version="${BEADS_VERSION#v}" \
+ && beads_archive="beads_${beads_version}_linux_$(dpkg --print-architecture).tar.gz" \
+ && beads_url="https://github.com/gastownhall/beads/releases/download/v${beads_version}" \
+ && mkdir /tmp/beads && cd /tmp/beads \
+ && curl -fsSLO "$beads_url/$beads_archive" \
+ && curl -fsSLO "$beads_url/checksums.txt" \
+ && sha256sum --ignore-missing -c checksums.txt \
+ && tar -xzf "$beads_archive" bd \
+ && install -m 755 bd /usr/local/bin/bd \
+ && cd / && rm -rf /tmp/beads
+
 ARG UV_VERSION=latest
 RUN if [ "$UV_VERSION" = latest ]; then uv_path=uv; else uv_path="uv/$UV_VERSION"; fi \
  && curl -fsSL "https://astral.sh/$uv_path/install.sh" \
