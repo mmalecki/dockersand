@@ -28,13 +28,13 @@ cleanup() {
 real_fixture="$(realpath "$fixture")"
 unset SSH_AUTH_SOCK SSH_AGENT_PID GH_TOKEN
 
-docker info --format '{{json .Runtimes}}' | grep -q '"runsc"' ||
+grep -q '"runsc"' <<<"$(docker info --format '{{json .Runtimes}}')" ||
   fail 'Docker has no runsc runtime; install gVisor first'
 
 # What the sandbox writes must belong to the host user. Rootless Docker maps
 # the host user to root in the container.
 work_uid="$(id -u)"
-if docker info --format '{{json .SecurityOptions}}' | grep -q name=rootless; then
+if grep -q name=rootless <<<"$(docker info --format '{{json .SecurityOptions}}')"; then
   work_uid=0
 fi
 docker build -t "$image" --build-arg WORK_UID="$work_uid" -f "$src/tests/Dockerfile" "$src" \
