@@ -47,9 +47,11 @@ ARG TERRAFORM_VERSION=v1.16.5
 RUN terraform_version="${TERRAFORM_VERSION#v}" \
  && curl -fsSL -o /tmp/terraform.zip \
     "https://releases.hashicorp.com/terraform/${terraform_version}/terraform_${terraform_version}_linux_$(dpkg --print-architecture).zip" \
- && unzip /tmp/terraform.zip terraform -d /usr/local/bin \
+ && unzip /tmp/terraform.zip terraform -d /usr/local/libexec/terraform \
  && rm /tmp/terraform.zip \
- && chmod 755 /usr/local/bin/terraform
+ && chmod 755 /usr/local/libexec/terraform/terraform
+# Passes Terraform the token from `--gcloud`
+COPY --chmod=755 dockerfiles/terraform-gcloud.sh /usr/local/bin/terraform
 
 ARG UV_VERSION=latest
 RUN if [ "$UV_VERSION" = latest ]; then uv_path=uv; else uv_path="uv/$UV_VERSION"; fi \
