@@ -348,6 +348,10 @@ retried every 30 seconds; gcloud in the sandbox keeps its current token meanwhil
 expires first. Tokens are kept in `$XDG_RUNTIME_DIR/dockersand` (or `~/.local/state/dockersand`). With
 `--egress`, `squid.conf` also needs to allow `.googleapis.com`.
 
+Terraform gets the token as `GOOGLE_OAUTH_ACCESS_TOKEN`, through a wrapper that reads it fresh on every run, so it
+never sits in the sandbox's environment. The provider doesn't refresh it, so a run that outlasts the token (they can
+have as little as a few minutes left) fails partway through.
+
 ### GitHub CLI
 
 The `agents` base image includes the GitHub CLI. `--gh` passes the host's token, from `gh auth token`,
