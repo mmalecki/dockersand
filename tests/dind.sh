@@ -23,7 +23,7 @@ docker info >/dev/null &
 second=$!
 wait "$first"
 wait "$second"
-docker info --format '{{json .SecurityOptions}}' | grep -q 'name=rootless'
+grep -q 'name=rootless' <<<"$(docker info --format '{{json .SecurityOptions}}')"
 
 cat >"$fixture/Dockerfile" <<'EOF'
 FROM alpine:3.22

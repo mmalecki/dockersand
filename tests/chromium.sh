@@ -57,5 +57,5 @@ echo 'PASS: chrome-devtools-mcp loads and scripts a page in headless Chromium'
 pid="$(pgrep -u "$(id -u)" -of -- --remote-debugging-pipe)" || fail 'no browser process found'
 [[ "$(readlink "/proc/$pid/exe")" == /usr/lib/chromium/chromium ]] || fail "unexpected browser: $(readlink "/proc/$pid/exe")"
 # Without --no-sandbox, Chromium refuses to start unless its sandbox works.
-! tr '\0' '\n' <"/proc/$pid/cmdline" | grep -qx -- --no-sandbox || fail 'Chromium runs without its sandbox'
+! grep -qx -- --no-sandbox < <(tr '\0' '\n' <"/proc/$pid/cmdline") || fail 'Chromium runs without its sandbox'
 echo 'PASS: Debian Chromium with its sandbox enabled'
