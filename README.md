@@ -366,6 +366,23 @@ The token is read once, at launch, so changes to the host's login, such as `gh a
 next launch. It carries every scope of your host login, and the sandbox can read it, so it stays usable after the
 sandbox quits, until you revoke it.
 
+### Beads
+
+The `agents` base image includes [beads](https://github.com/gastownhall/beads) (`bd`). A project's beads database
+isn't part of its git checkout, so a new clone session starts without one. Its history lives on the remote, under
+`refs/dolt/data`, and the image's `bd` runs `bd bootstrap` to fetch it before its first command in a project that has
+`.beads/` but no database. That needs the remote to be reachable, which for an SSH remote means `--ssh`.
+
+If bootstrap fails, `bd` refuses to run rather than let `bd prime` (which agents' session hooks run) create an empty
+database, whose history the remote's can't be merged into. `DOCKERSAND_BEADS_BOOTSTRAP=0` skips the check.
+
+A session that already has an empty database can move it aside and bootstrap again (make sure it holds nothing you
+want to keep first):
+
+```sh
+mv .beads/embeddeddolt .beads/embeddeddolt.empty && bd bootstrap
+```
+
 ### Browsers
 
 The `agents-chromium` image adds Debian's Chromium and Firefox (`firefox-esr`) to `agents`. It configures
