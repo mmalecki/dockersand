@@ -374,7 +374,14 @@ isn't part of its git checkout, so a new clone session starts without one. Its h
 `.beads/` but no database. That needs the remote to be reachable, which for an SSH remote means `--ssh`.
 
 If bootstrap fails, `bd` refuses to run rather than let `bd prime` (which agents' session hooks run) create an empty
-database, whose history the remote's can't be merged into. `DOCKERSAND_BEADS_BOOTSTRAP=0` skips the check.
+database, whose history the remote's can't be merged into.
+
+Beads doesn't pull on its own, so `bd` also runs `bd dolt pull` when an agent session starts (on `bd prime` and
+`bd codex-hook SessionStart`), so that a resumed session doesn't work from old memories. A failed pull, such as
+without `--ssh`, only leaves the session with the database it had. Pulls don't stop for memories both sides changed:
+the remote's version wins, and beads prints a notice.
+
+`DOCKERSAND_BEADS=0` turns off both the bootstrap and the pull.
 
 A session that already has an empty database can move it aside and bootstrap again (make sure it holds nothing you
 want to keep first):
