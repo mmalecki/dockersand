@@ -427,7 +427,7 @@ the proxy (see below).
 Docker copies the host's `/etc/resolv.conf` into a container only once, when it starts. dockersand mounts a copy that
 follows the host's instead, so DNS keeps working in running sandboxes when the host changes networks. It takes up to 5
 seconds to catch up. Connections open during the change still drop, and a program that reads `/etc/resolv.conf` only
-when it starts needs a restart.
+when it starts, such as one that uses Node's `dns.resolve()`, needs a restart.
 
 Like Docker, dockersand leaves out nameservers on the host's loopback, and takes systemd-resolved's own nameservers
 rather than its stub. It leaves out IPv6 nameservers too. If that leaves none when the sandbox starts, Docker picks the
