@@ -432,16 +432,54 @@ proc_start() {
   echo "${fields[19]}"
 }
 
+# Makes and prints the directory for files the launcher keeps up to date while
+# the sandbox runs. Only the host user can enter it.
+runtime_root() {
+  local root="$state"
+  [[ -z "${XDG_RUNTIME_DIR:-}" ]] || root="$XDG_RUNTIME_DIR/dockersand"
+  install -d -m 700 "$root"
+  echo "$root"
+}
+
+# In the background, calls function $2 with directory $1 every 5 seconds while
+# the sandbox runs, then deletes the directory. exec keeps this PID for docker
+# run, so that's as soon as the sandbox quits. The start time guards against
+# PID reuse.
+while_running() {
+  local dir="$1" refresh="$2" sandbox_pid=$$ sandbox_start
+  sandbox_start="$(proc_start "$sandbox_pid")"
+  (
+    trap 'rm -rf "$dir"' EXIT
+    trap exit TERM
+    # Ctrl-C and hangups reach docker run, which ends the sandbox and so this
+    trap '' INT HUP
+    while [[ "$(proc_start "$sandbox_pid" 2>/dev/null)" == "$sandbox_start" ]]; do
+      "$refresh" "$dir" || true
+      sleep 5
+    done
+  ) </dev/null >/dev/null 2>&1 &
+}
+
+# Tokens last an hour, so renew them while the sandbox runs. gcloud returns its
+# cached token, which may be most of the way to expiry, until under 3m45s
+# remain, so ask every 2 minutes; mostly that's a cache hit. By mtime, so a
+# refresh is due straight away after a suspend. A failed one, such as one
+# before the network is back, leaves the current token in place and is retried
+# every 30 seconds. retry_at is forward_gcloud's.
+renew_gcloud_token() {
+  if (( SECONDS >= retry_at )) && [[ -n "$(find "$1/token" -mmin +2)" ]]; then
+    refresh_gcloud_token "$1" || retry_at=$((SECONDS + 30))
+  fi
+}
+
 # A short-lived access token from the host's gcloud, and its default project.
 # Not ~/.config/gcloud, which holds refresh tokens and the account name.
 forward_gcloud() {
-  local token_root token_dir project sandbox_pid sandbox_start retry_at=0
+  local token_root token_dir project retry_at=0
   if ! command -v gcloud >/dev/null; then
     die "DOCKERSAND_GCLOUD=1 needs gcloud on the host"
   fi
-  token_root="$state"
-  [[ -z "${XDG_RUNTIME_DIR:-}" ]] || token_root="$XDG_RUNTIME_DIR/dockersand"
-  install -d -m 700 "$token_root"
+  token_root="$(runtime_root)"
   # Left behind only if the refresher below was killed; its token has expired
   find "$token_root" -mindepth 1 -maxdepth 1 -name 'gcloud.*' -mmin +60 -exec rm -rf {} +
   # Readable by the sandbox user whatever its uid; $token_root keeps out others.
@@ -458,29 +496,7 @@ forward_gcloud() {
   if project="$(gcloud config get project 2>/dev/null)" && [[ -n "$project" ]]; then
     sandbox_args+=(-e "CLOUDSDK_CORE_PROJECT=$project")
   fi
-
-  # Tokens last an hour, so refresh them while the sandbox runs. gcloud returns
-  # its cached token, which may be most of the way to expiry, until under 3m45s
-  # remain, so ask every 2 minutes; mostly that's a cache hit. exec keeps
-  # this PID for docker run, so the refresher stops, and deletes the token, as
-  # soon as the sandbox quits. The start time guards against PID reuse.
-  sandbox_pid=$$
-  sandbox_start="$(proc_start "$sandbox_pid")"
-  (
-    trap 'rm -rf "$token_dir"' EXIT
-    trap exit TERM
-    # Ctrl-C and hangups reach docker run, which ends the sandbox and so this
-    trap '' INT HUP
-    while [[ "$(proc_start "$sandbox_pid" 2>/dev/null)" == "$sandbox_start" ]]; do
-      # By mtime, so a refresh is due straight away after a suspend. A failed
-      # refresh, such as one before the network is back, leaves the current
-      # token in place and is retried every 30 seconds.
-      if (( SECONDS >= retry_at )) && [[ -n "$(find "$token_dir/token" -mmin +2)" ]]; then
-        refresh_gcloud_token "$token_dir" || retry_at=$((SECONDS + 30))
-      fi
-      sleep 5
-    done
-  ) </dev/null >/dev/null 2>&1 &
+  while_running "$token_dir" renew_gcloud_token
 }
 
 # The host's token for gh, not ~/.config/gh.
