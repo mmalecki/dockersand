@@ -26,7 +26,7 @@ cleanup() {
   rm -rf "$fixture"
 }
 real_fixture="$(realpath "$fixture")"
-unset SSH_AUTH_SOCK SSH_AGENT_PID GH_TOKEN
+unset SSH_AUTH_SOCK SSH_AGENT_PID GH_TOKEN DOCKERSAND_RESOLV_CONF
 
 grep -q '"runsc"' <<<"$(docker info --format '{{json .Runtimes}}')" ||
   fail 'Docker has no runsc runtime; install gVisor first'
@@ -163,6 +163,29 @@ test_published_ports_stay_on_loopback() {
   echo 'PASS: published ports are reachable on loopback only'
 }
 
+# One process throughout, as an agent would be: it has to fail to resolve a
+# name first, and then recover by itself
+test_dns_follows_the_host() {
+  local conf="$fixture/resolv.conf" tmp
+  tmp="$(session_dir dns)/tmp"
+  # Reserved for documentation, so it never answers, like the nameserver of a
+  # network the host has left
+  printf '%s\n' 'nameserver 192.0.2.1' 'options timeout:1 attempts:1' >"$conf"
+  DOCKERSAND_RESOLV_CONF="$conf" hold_session dns "$image" perl -e '
+    sub mark { open(my $file, ">", "/tmp/$_[0]") or die }
+    until (gethostbyname("github.com")) { mark("failed"); sleep 1 }
+    mark("resolved");
+    sleep 1 until -e "/tmp/go"'
+  wait_for test -e "$tmp/failed" ||
+    { cat "$fixture/dns.stderr" >&2; fail 'the sandbox did not use the host nameserver'; }
+  # Replaced, not written to, as network managers do
+  cp /etc/resolv.conf "$conf.new"
+  mv "$conf.new" "$conf"
+  wait_for test -e "$tmp/resolved" || fail 'DNS did not follow the host to its new nameserver'
+  release dns
+  echo 'PASS: DNS recovers in a running sandbox when the host changes nameservers'
+}
+
 test_ssh_agent_and_known_hosts() {
   local out
   mkdir -p "$fixture/home/.ssh"
@@ -225,6 +248,7 @@ test_clone_mode_leaves_the_checkout_alone
 test_clone_sessions_resume_with_their_tmp
 test_sessions_list_follows_a_running_session
 test_published_ports_stay_on_loopback
+test_dns_follows_the_host
 test_ssh_agent_and_known_hosts
 test_env_switches_set_variables
 test_odd_project_paths_are_mounted

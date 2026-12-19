@@ -422,6 +422,24 @@ Omitting the name doesn't block access to the host: the sandbox can still reach 
 filtering does that. With `--egress`, this option is ignored, as the sandbox reaches the host through
 the proxy (see below).
 
+### DNS
+
+Docker copies the host's `/etc/resolv.conf` into a container only once, when it starts. dockersand mounts a copy that
+follows the host's instead, so DNS keeps working in running sandboxes when the host changes networks. It takes up to 5
+seconds to catch up. Connections open during the change still drop, and a program that reads `/etc/resolv.conf` only
+when it starts needs a restart.
+
+Like Docker, dockersand leaves out nameservers on the host's loopback, and takes systemd-resolved's own nameservers
+rather than its stub. It leaves out IPv6 nameservers too. If that leaves none when the sandbox starts, Docker picks the
+nameservers, and they don't follow the host. If it leaves none later, the sandbox keeps the ones it has.
+
+`DOCKERSAND_RESOLV_CONF=<file>` follows another file. Set it empty to leave DNS to Docker, for example if you set
+`dns` in Docker's `daemon.json`, which dockersand otherwise overrides. A hook that prints `--dns` or `--network`, or
+mounts its own `/etc/resolv.conf`, does the same.
+
+With `--egress`, the proxy resolves names, with the nameservers the host had when the proxy started. After changing
+networks, restart it with `docker restart dockersand-egress-proxy`.
+
 ### Publishing ports
 
 `-p` publishes a sandbox port on the host, taking `docker run -p` specs. Repeat it for more ports:
@@ -453,10 +471,10 @@ Run `bash tests/sessions.sh` to check session discovery, live status, and Docker
 Run `bash tests/install.sh` to check `make install` and `make uninstall` with `PREFIX` and `DESTDIR`, and that the
 installed launcher runs the hooks installed with it.
 Run `bash tests/live.sh` to launch real sandboxes from a test image it builds from `tests/Dockerfile`: it checks what
-the mount and clone strategies expose, sessions, published ports, SSH forwarding, D-Bus forwarding and nested Docker
-(with the two tests below), and that the sandbox runs on gVisor. It needs Docker with the `runsc` runtime, configured
-with `--host-uds=open`, unprivileged user namespaces, and the host's `ssh-agent`, `ssh-keygen`, `curl`, `dbus-daemon`
-and `dbus-send`.
+the mount and clone strategies expose, sessions, published ports, DNS following the host, SSH forwarding, D-Bus
+forwarding and nested Docker (with the two tests below), and that the sandbox runs on gVisor. It needs Docker with the
+`runsc` runtime, configured with `--host-uds=open`, unprivileged user namespaces, and the host's `ssh-agent`,
+`ssh-keygen`, `curl`, `dbus-daemon` and `dbus-send`.
 Run `docker buildx bake checks` to build the images and check that the commands in them start, as the published
 images are before they're published.
 To check your own images, after rebuilding them, test nested builds, networking and Compose with:

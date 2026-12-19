@@ -612,6 +612,72 @@ network_args() {
   fi
 }
 
+# Sets resolv_conf to the DNS configuration in host file $1, less what doesn't
+# work in a sandbox. Like Docker, that's nameservers on the host's loopback,
+# and on IPv6, which its default bridge doesn't have unless configured to.
+# Fails if no nameserver is left.
+read_resolv_conf() {
+  local resolved=/run/systemd/resolve/resolv.conf line key address usable=0 stub=0
+  resolv_conf=""
+  while read -r line || [[ -n "$line" ]]; do
+    read -r key address _ <<<"$line"
+    case "$key" in
+      '' | '#'* | ';'*) continue ;;
+      nameserver)
+        [[ "$address" != 127.0.0.53 ]] || stub=1
+        [[ "$address" != 127.* && "$address" != *:* ]] || continue
+        usable=1
+        ;;
+    esac
+    resolv_conf+="$line"$'\n'
+  done 2>/dev/null <"$1" || return
+  # systemd-resolved's stub, which has the real nameservers in a file of its own
+  if (( stub && ! usable )) && [[ "$1" != "$resolved" ]]; then
+    read_resolv_conf "$resolved"
+    return
+  fi
+  (( usable ))
+}
+
+# Written in place, unlike the gcloud token: it's mounted as a file, which
+# would keep the replaced inode. Without a usable nameserver, such as while the
+# host is between networks, the sandbox keeps the ones it has. host_conf and
+# current are follow_host_dns's.
+refresh_resolv_conf() {
+  local resolv_conf
+  read_resolv_conf "$host_conf" || return
+  [[ "$resolv_conf" != "$current" ]] || return 0
+  printf %s "$resolv_conf" >"$1/resolv.conf"
+  current="$resolv_conf"
+}
+
+# Docker copies the host's resolv.conf into a container once, as it starts, so
+# DNS would stop working when the host changes networks. Mounts a copy that
+# follows the host's instead. DOCKERSAND_RESOLV_CONF names another file to
+# follow (empty disables).
+follow_host_dns() {
+  local host_conf="${DOCKERSAND_RESOLV_CONF-/etc/resolv.conf}" current="" root dir arg
+  [[ -n "$host_conf" ]] || return 0
+  # A hook's own DNS configuration wins. Other networks than the default one,
+  # including the egress proxy's, have Docker's DNS server.
+  for arg in "${sandbox_args[@]}"; do
+    case "$arg" in
+      --dns* | --net* | *[:=]/etc/resolv.conf*) return 0 ;;
+    esac
+  done
+  root="$(runtime_root)"
+  dir="$(mktemp -d "$root/dns.XXXXXX")"
+  # Without a usable nameserver, Docker picks its defaults
+  if ! refresh_resolv_conf "$dir"; then
+    rm -rf "$dir"
+    return 0
+  fi
+  # Readable by the sandbox user whatever its uid; $root keeps out others
+  chmod 644 "$dir/resolv.conf"
+  sandbox_args+=(--mount "$(bind_mount "$dir/resolv.conf" /etc/resolv.conf readonly)")
+  while_running "$dir" refresh_resolv_conf
+}
+
 # DOCKERSAND_PUBLISH: space-separated docker run -p specs. Docker binds a
 # spec without a host address to every interface, so default to loopback.
 publish_args() {
@@ -767,6 +833,7 @@ run_app() {
   if opted_in DOCKERSAND_DBUS; then forward_dbus; fi
   forward_git_identity
   network_args
+  follow_host_dns
   # Last, so that -e overrides the variables set above. Docker reads a bare
   # name's value from its own environment, which keeps it out of the argv.
   sandbox_args+=("${user_args[@]}")
