@@ -62,8 +62,10 @@ RUN beads_version="${BEADS_VERSION#v}" \
  && curl -fsSLO "$beads_url/checksums.txt" \
  && sha256sum --ignore-missing -c checksums.txt \
  && tar -xzf "$beads_archive" bd \
- && install -m 755 bd /usr/local/bin/bd \
+ && install -D -m 755 bd /usr/local/libexec/beads/bd \
  && cd / && rm -rf /tmp/beads
+# Bootstraps and pulls the beads database from the remote
+COPY --chmod=755 dockerfiles/beads-sync.sh /usr/local/bin/bd
 
 ARG UV_VERSION=latest
 RUN if [ "$UV_VERSION" = latest ]; then uv_path=uv; else uv_path="uv/$UV_VERSION"; fi \
