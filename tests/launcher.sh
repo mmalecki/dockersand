@@ -875,6 +875,99 @@ test_gcloud_token_failure_prevents_launch() {
   echo 'PASS: gcloud token failure prevents launch'
 }
 
+# Sets resolv_conf to the host path of the sandbox's resolv.conf, from args
+sandbox_resolv_conf() {
+  local arg
+  resolv_conf=""
+  for arg in "${args[@]}"; do
+    [[ "$arg" != *'","dst=/etc/resolv.conf",readonly' ]] || resolv_conf="${arg#type=bind,\"src=}"
+  done
+  resolv_conf="${resolv_conf%\",\"dst=/etc/resolv.conf\",readonly}"
+}
+
+# Whether the sandbox's resolv.conf holds $1
+resolv_conf_is() {
+  [[ "$(<"$resolv_conf")" == "$1" ]]
+}
+
+# The host's file is replaced by a rename, as network managers do. The
+# sandbox's must keep its inode, which is what's mounted.
+test_dns_follows_the_host() {
+  local conf="$fixture/resolv.conf" resolv_conf inode sandbox
+  printf '%s\n' '# Generated' 'nameserver 127.0.0.1' 'nameserver ::1' 'nameserver 192.0.2.1' \
+    'nameserver 2001:db8::1' '' 'search home.test' 'options edns0' >"$conf"
+  rm -f "$FAKE_DOCKER_ARGS_FILE"
+  touch "$fixture/hold"
+  (cd "$repo" && DOCKERSAND_GIT_STRATEGY=mount DOCKERSAND_RESOLV_CONF="$conf" FAKE_DOCKER_HOLD="$fixture/hold" \
+    "$launcher" run test env) 2>"$fixture/stderr" &
+  sandbox=$!
+  wait_for test -s "$FAKE_DOCKER_ARGS_FILE" || { cat "$fixture/stderr" >&2; fail 'launcher did not start'; }
+  mapfile -d '' -t args <"$FAKE_DOCKER_ARGS_FILE"
+  sandbox_resolv_conf
+  [[ -n "$resolv_conf" ]] || fail 'resolv.conf not mounted'
+  resolv_conf_is $'nameserver 192.0.2.1\nsearch home.test\noptions edns0' ||
+    fail "unexpected resolv.conf: $(<"$resolv_conf")"
+  [[ "$(stat -c %a "$resolv_conf")" == 644 ]] || fail 'resolv.conf not readable by the sandbox'
+  inode="$(stat -c %i "$resolv_conf")"
+
+  echo 'nameserver 198.51.100.1' >"$conf.new"
+  mv "$conf.new" "$conf"
+  wait_for resolv_conf_is 'nameserver 198.51.100.1' || fail 'resolv.conf did not follow the host'
+  [[ "$(stat -c %i "$resolv_conf")" == "$inode" ]] || fail 'resolv.conf replaced, so the mount is stale'
+
+  echo '# Offline' >"$conf"
+  # Long enough for the refresher to read it
+  sleep 6
+  resolv_conf_is 'nameserver 198.51.100.1' || fail 'going offline changed resolv.conf'
+
+  rm "$fixture/hold"
+  wait "$sandbox" || fail 'launcher failed'
+  wait_for test ! -e "${resolv_conf%/*}" || fail 'resolv.conf left behind after the sandbox quit'
+  echo 'PASS: DNS follows the host while the sandbox runs'
+}
+
+test_dns_left_to_docker() {
+  local conf="$fixture/resolv.conf" resolv_conf flag dir
+  echo 'nameserver 192.0.2.1' >"$conf"
+  run_sandbox DOCKERSAND_RESOLV_CONF= test env
+  assert_no_arg_matching '*/etc/resolv.conf*'
+  run_sandbox DOCKERSAND_RESOLV_CONF="$conf" DOCKERSAND_EGRESS=1 FAKE_EGRESS_PROXY=1 test env
+  assert_no_arg_matching '*/etc/resolv.conf*'
+  for flag in --dns=192.0.2.2 --network=custom '--mount=type=bind,src=/dev/null,dst=/etc/resolv.conf'; do
+    write_hook "$user_hooks/test" "echo '$flag'"
+    run_sandbox DOCKERSAND_RESOLV_CONF="$conf" test env
+    assert_arg "$flag"
+    sandbox_resolv_conf
+    [[ -z "$resolv_conf" ]] || fail "resolv.conf mounted despite the hook's $flag"
+  done
+  rm "$user_hooks/test"
+  run_sandbox DOCKERSAND_RESOLV_CONF="$fixture/missing" test env
+  assert_no_arg_matching '*/etc/resolv.conf*'
+  printf 'nameserver %s\n' 127.0.0.1 ::1 >"$conf"
+  run_sandbox DOCKERSAND_RESOLV_CONF="$conf" test env
+  assert_no_arg_matching '*/etc/resolv.conf*'
+  for dir in "$XDG_STATE_HOME"/dockersand/dns.*; do
+    [[ ! -e "$dir" ]] || fail "resolv.conf directory left behind: $dir"
+  done
+  echo 'PASS: DNS left to Docker when disabled, configured by a hook, filtered, or without a usable nameserver'
+}
+
+# The nameservers come from systemd-resolved's own file, if this host has one
+test_dns_skips_the_systemd_stub() {
+  local conf="$fixture/resolv.conf" resolv_conf
+  echo 'nameserver 127.0.0.53' >"$conf"
+  run_sandbox DOCKERSAND_RESOLV_CONF="$conf" test env
+  sandbox_resolv_conf
+  if grep -Eqs '^nameserver [0-9.]+$' /run/systemd/resolve/resolv.conf; then
+    [[ -n "$resolv_conf" ]] || fail "systemd-resolved's nameservers not used"
+    if grep -q '^nameserver 127\.' "$resolv_conf"; then fail 'stub nameserver in the sandbox'; fi
+    grep -q '^nameserver ' "$resolv_conf" || fail 'no nameserver in the sandbox'
+  else
+    [[ -z "$resolv_conf" ]] || fail 'stub nameserver followed'
+  fi
+  echo "PASS: systemd-resolved's stub doesn't reach the sandbox"
+}
+
 test_gh_token_forwarding_is_opt_in() {
   run_sandbox
   assert_no_arg GH_TOKEN
@@ -1039,6 +1132,9 @@ test_gcloud_refresh_failure_keeps_token_and_retries
 test_gcloud_token_deleted_on_quit
 test_gcloud_token_deleted_when_unreaped
 test_gcloud_token_failure_prevents_launch
+test_dns_follows_the_host
+test_dns_left_to_docker
+test_dns_skips_the_systemd_stub
 test_gh_token_forwarding_is_opt_in
 test_gh_token_failure_prevents_launch
 test_missing_identity_allows_launch

@@ -432,16 +432,54 @@ proc_start() {
   echo "${fields[19]}"
 }
 
+# Makes and prints the directory for files the launcher keeps up to date while
+# the sandbox runs. Only the host user can enter it.
+runtime_root() {
+  local root="$state"
+  [[ -z "${XDG_RUNTIME_DIR:-}" ]] || root="$XDG_RUNTIME_DIR/dockersand"
+  install -d -m 700 "$root"
+  echo "$root"
+}
+
+# In the background, calls function $2 with directory $1 every 5 seconds while
+# the sandbox runs, then deletes the directory. exec keeps this PID for docker
+# run, so that's as soon as the sandbox quits. The start time guards against
+# PID reuse.
+while_running() {
+  local dir="$1" refresh="$2" sandbox_pid=$$ sandbox_start
+  sandbox_start="$(proc_start "$sandbox_pid")"
+  (
+    trap 'rm -rf "$dir"' EXIT
+    trap exit TERM
+    # Ctrl-C and hangups reach docker run, which ends the sandbox and so this
+    trap '' INT HUP
+    while [[ "$(proc_start "$sandbox_pid" 2>/dev/null)" == "$sandbox_start" ]]; do
+      "$refresh" "$dir" || true
+      sleep 5
+    done
+  ) </dev/null >/dev/null 2>&1 &
+}
+
+# Tokens last an hour, so renew them while the sandbox runs. gcloud returns its
+# cached token, which may be most of the way to expiry, until under 3m45s
+# remain, so ask every 2 minutes; mostly that's a cache hit. By mtime, so a
+# refresh is due straight away after a suspend. A failed one, such as one
+# before the network is back, leaves the current token in place and is retried
+# every 30 seconds. retry_at is forward_gcloud's.
+renew_gcloud_token() {
+  if (( SECONDS >= retry_at )) && [[ -n "$(find "$1/token" -mmin +2)" ]]; then
+    refresh_gcloud_token "$1" || retry_at=$((SECONDS + 30))
+  fi
+}
+
 # A short-lived access token from the host's gcloud, and its default project.
 # Not ~/.config/gcloud, which holds refresh tokens and the account name.
 forward_gcloud() {
-  local token_root token_dir project sandbox_pid sandbox_start retry_at=0
+  local token_root token_dir project retry_at=0
   if ! command -v gcloud >/dev/null; then
     die "DOCKERSAND_GCLOUD=1 needs gcloud on the host"
   fi
-  token_root="$state"
-  [[ -z "${XDG_RUNTIME_DIR:-}" ]] || token_root="$XDG_RUNTIME_DIR/dockersand"
-  install -d -m 700 "$token_root"
+  token_root="$(runtime_root)"
   # Left behind only if the refresher below was killed; its token has expired
   find "$token_root" -mindepth 1 -maxdepth 1 -name 'gcloud.*' -mmin +60 -exec rm -rf {} +
   # Readable by the sandbox user whatever its uid; $token_root keeps out others.
@@ -458,29 +496,7 @@ forward_gcloud() {
   if project="$(gcloud config get project 2>/dev/null)" && [[ -n "$project" ]]; then
     sandbox_args+=(-e "CLOUDSDK_CORE_PROJECT=$project")
   fi
-
-  # Tokens last an hour, so refresh them while the sandbox runs. gcloud returns
-  # its cached token, which may be most of the way to expiry, until under 3m45s
-  # remain, so ask every 2 minutes; mostly that's a cache hit. exec keeps
-  # this PID for docker run, so the refresher stops, and deletes the token, as
-  # soon as the sandbox quits. The start time guards against PID reuse.
-  sandbox_pid=$$
-  sandbox_start="$(proc_start "$sandbox_pid")"
-  (
-    trap 'rm -rf "$token_dir"' EXIT
-    trap exit TERM
-    # Ctrl-C and hangups reach docker run, which ends the sandbox and so this
-    trap '' INT HUP
-    while [[ "$(proc_start "$sandbox_pid" 2>/dev/null)" == "$sandbox_start" ]]; do
-      # By mtime, so a refresh is due straight away after a suspend. A failed
-      # refresh, such as one before the network is back, leaves the current
-      # token in place and is retried every 30 seconds.
-      if (( SECONDS >= retry_at )) && [[ -n "$(find "$token_dir/token" -mmin +2)" ]]; then
-        refresh_gcloud_token "$token_dir" || retry_at=$((SECONDS + 30))
-      fi
-      sleep 5
-    done
-  ) </dev/null >/dev/null 2>&1 &
+  while_running "$token_dir" renew_gcloud_token
 }
 
 # The host's token for gh, not ~/.config/gh.
@@ -594,6 +610,72 @@ network_args() {
       sandbox_args+=(--add-host "$host_gateway:host-gateway")
     fi
   fi
+}
+
+# Sets resolv_conf to the DNS configuration in host file $1, less what doesn't
+# work in a sandbox. Like Docker, that's nameservers on the host's loopback,
+# and on IPv6, which its default bridge doesn't have unless configured to.
+# Fails if no nameserver is left.
+read_resolv_conf() {
+  local resolved=/run/systemd/resolve/resolv.conf line key address usable=0 stub=0
+  resolv_conf=""
+  while read -r line || [[ -n "$line" ]]; do
+    read -r key address _ <<<"$line"
+    case "$key" in
+      '' | '#'* | ';'*) continue ;;
+      nameserver)
+        [[ "$address" != 127.0.0.53 ]] || stub=1
+        [[ "$address" != 127.* && "$address" != *:* ]] || continue
+        usable=1
+        ;;
+    esac
+    resolv_conf+="$line"$'\n'
+  done 2>/dev/null <"$1" || return
+  # systemd-resolved's stub, which has the real nameservers in a file of its own
+  if (( stub && ! usable )) && [[ "$1" != "$resolved" ]]; then
+    read_resolv_conf "$resolved"
+    return
+  fi
+  (( usable ))
+}
+
+# Written in place, unlike the gcloud token: it's mounted as a file, which
+# would keep the replaced inode. Without a usable nameserver, such as while the
+# host is between networks, the sandbox keeps the ones it has. host_conf and
+# current are follow_host_dns's.
+refresh_resolv_conf() {
+  local resolv_conf
+  read_resolv_conf "$host_conf" || return
+  [[ "$resolv_conf" != "$current" ]] || return 0
+  printf %s "$resolv_conf" >"$1/resolv.conf"
+  current="$resolv_conf"
+}
+
+# Docker copies the host's resolv.conf into a container once, as it starts, so
+# DNS would stop working when the host changes networks. Mounts a copy that
+# follows the host's instead. DOCKERSAND_RESOLV_CONF names another file to
+# follow (empty disables).
+follow_host_dns() {
+  local host_conf="${DOCKERSAND_RESOLV_CONF-/etc/resolv.conf}" current="" root dir arg
+  [[ -n "$host_conf" ]] || return 0
+  # A hook's own DNS configuration wins. Other networks than the default one,
+  # including the egress proxy's, have Docker's DNS server.
+  for arg in "${sandbox_args[@]}"; do
+    case "$arg" in
+      --dns* | --net* | *[:=]/etc/resolv.conf*) return 0 ;;
+    esac
+  done
+  root="$(runtime_root)"
+  dir="$(mktemp -d "$root/dns.XXXXXX")"
+  # Without a usable nameserver, Docker picks its defaults
+  if ! refresh_resolv_conf "$dir"; then
+    rm -rf "$dir"
+    return 0
+  fi
+  # Readable by the sandbox user whatever its uid; $root keeps out others
+  chmod 644 "$dir/resolv.conf"
+  sandbox_args+=(--mount "$(bind_mount "$dir/resolv.conf" /etc/resolv.conf readonly)")
+  while_running "$dir" refresh_resolv_conf
 }
 
 # DOCKERSAND_PUBLISH: space-separated docker run -p specs. Docker binds a
@@ -751,6 +833,7 @@ run_app() {
   if opted_in DOCKERSAND_DBUS; then forward_dbus; fi
   forward_git_identity
   network_args
+  follow_host_dns
   # Last, so that -e overrides the variables set above. Docker reads a bare
   # name's value from its own environment, which keeps it out of the argv.
   sandbox_args+=("${user_args[@]}")

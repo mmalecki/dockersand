@@ -20,6 +20,8 @@ repo="$fixture/repo"
 unset "${!DOCKERSAND_@}" GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_CONFIG_COUNT
 export GIT_CONFIG_GLOBAL="$fixture/gitconfig" GIT_CONFIG_NOSYSTEM=1
 export XDG_STATE_HOME="$fixture/state" FAKE_DOCKER_ARGS_FILE="$fixture/args"
+# Off, as its mount has a different path on each launch; tests of it turn it on
+export DOCKERSAND_RESOLV_CONF=
 # Where the launcher looks for the user's hooks
 export XDG_CONFIG_HOME="$fixture/config"
 user_hooks="$XDG_CONFIG_HOME/dockersand/hooks"
