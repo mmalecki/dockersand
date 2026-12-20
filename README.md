@@ -101,6 +101,7 @@ and `0`, `false` or nothing for off; any other value is an error, rather than a 
 | `--entrypoint <path>` | `DOCKERSAND_ENTRYPOINT=<path>` | Override the image entrypoint |
 | `--host-gateway <name>` | `DOCKERSAND_HOST_GATEWAY=<name>` | Name the host; `''` disables the mapping |
 | `-p`, `--publish <spec>` | `DOCKERSAND_PUBLISH='<spec> ...'` | Publish a port, on `127.0.0.1` by default |
+| `--dns <ip>` | `DOCKERSAND_DNS='<ip> ...'` | Use this nameserver instead of the host's |
 | `-e`, `--env <name>[=<value>]` | — | Set a variable in the sandbox; a bare name forwards the host's value |
 | `-i`, `--interactive` | — | Keep stdin open, as with `docker run -i` |
 | `-t`, `--tty` | — | Allocate a terminal, as with `docker run -t`; `-it` gives both |
@@ -446,6 +447,17 @@ Omitting the name doesn't block access to the host: the sandbox can still reach 
 filtering does that. With `--egress`, this option is ignored, as the sandbox reaches the host through
 the proxy (see below).
 
+### DNS
+
+`--dns` sets the sandbox's nameserver, like `docker run --dns`. Repeat it for more nameservers:
+
+```sh
+dockersand run --dns 1.1.1.1 --dns 8.8.8.8 <app> [args...]
+```
+
+`DOCKERSAND_DNS` takes space-separated addresses. Any `--dns` replaces them all, and `--dns ''` goes back to Docker's
+default. It doesn't work with `--egress`, where the proxy resolves names.
+
 ### Publishing ports
 
 `-p` publishes a sandbox port on the host, taking `docker run -p` specs. Repeat it for more ports:
@@ -477,10 +489,10 @@ Run `bash tests/sessions.sh` to check session discovery, live status, and Docker
 Run `bash tests/install.sh` to check `make install` and `make uninstall` with `PREFIX` and `DESTDIR`, and that the
 installed launcher runs the hooks installed with it.
 Run `bash tests/live.sh` to launch real sandboxes from a test image it builds from `tests/Dockerfile`: it checks what
-the mount and clone strategies expose, sessions, published ports, SSH forwarding, D-Bus forwarding and nested Docker
-(with the two tests below), and that the sandbox runs on gVisor. It needs Docker with the `runsc` runtime, configured
-with `--host-uds=open`, unprivileged user namespaces, and the host's `ssh-agent`, `ssh-keygen`, `curl`, `dbus-daemon`
-and `dbus-send`.
+the mount and clone strategies expose, sessions, published ports, nameservers, SSH forwarding, D-Bus forwarding and
+nested Docker (with the two tests below), and that the sandbox runs on gVisor. It needs Docker with the `runsc`
+runtime, configured with `--host-uds=open`, unprivileged user namespaces, and the host's `ssh-agent`, `ssh-keygen`,
+`curl`, `dbus-daemon` and `dbus-send`.
 Run `docker buildx bake checks` to build the images and check that the commands in them start, as the published
 images are before they're published.
 To check your own images, after rebuilding them, test nested builds, networking and Compose with:
