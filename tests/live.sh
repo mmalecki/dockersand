@@ -163,6 +163,13 @@ test_published_ports_stay_on_loopback() {
   echo 'PASS: published ports are reachable on loopback only'
 }
 
+test_dns_switch_sets_nameservers() {
+  local out
+  out="$(sandbox --dns 192.0.2.1 --dns=192.0.2.2 "$image" sed -n 's/^nameserver //p' /etc/resolv.conf)"
+  [[ "$out" == $'192.0.2.1\n192.0.2.2' ]] || fail "unexpected nameservers: $out"
+  echo 'PASS: --dns sets the nameservers in the sandbox'
+}
+
 test_ssh_agent_and_known_hosts() {
   local out
   mkdir -p "$fixture/home/.ssh"
@@ -225,6 +232,7 @@ test_clone_mode_leaves_the_checkout_alone
 test_clone_sessions_resume_with_their_tmp
 test_sessions_list_follows_a_running_session
 test_published_ports_stay_on_loopback
+test_dns_switch_sets_nameservers
 test_ssh_agent_and_known_hosts
 test_env_switches_set_variables
 test_odd_project_paths_are_mounted

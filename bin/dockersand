@@ -620,6 +620,25 @@ publish_args() {
   done
 }
 
+# DOCKERSAND_DNS: space-separated nameserver addresses, for docker run --dns
+dns_args() {
+  local server
+  local -a servers
+  read -ra servers <<<"${DOCKERSAND_DNS:-}"
+  (( ${#servers[@]} )) || return 0
+  # The internal network has no route to them; the proxy resolves names
+  if opted_in DOCKERSAND_EGRESS; then
+    die "DOCKERSAND_DNS doesn't work with DOCKERSAND_EGRESS=1"
+  fi
+  for server in "${servers[@]}"; do
+    # Roughly an IPv4 or IPv6 address; Docker checks the rest
+    if [[ ! "$server" =~ ^([0-9]+(\.[0-9]+){3}|[0-9A-Fa-f]*:[0-9A-Fa-f:.]+)$ ]]; then
+      die "invalid nameserver: $server (expected an IP address)"
+    fi
+    sandbox_args+=(--dns "$server")
+  done
+}
+
 usage() {
   cat <<'EOF'
 usage: dockersand run [options] [--] <app> [args...]
@@ -634,6 +653,7 @@ run options:
   --entrypoint <path>    Override the image entrypoint (DOCKERSAND_ENTRYPOINT)
   --host-gateway <name>  Name the host; empty disables (DOCKERSAND_HOST_GATEWAY)
   -p, --publish <spec>   Publish a port, on 127.0.0.1 by default (DOCKERSAND_PUBLISH)
+  --dns <ip>             Use this nameserver instead of the host's (DOCKERSAND_DNS)
   -e, --env <var[=val]>  Set a variable; a bare name forwards the host's value
   -i, --interactive      Keep stdin open, as with docker run -i
   -t, --tty              Allocate a pseudo-TTY, as with docker run -t (-it for both)
@@ -657,8 +677,8 @@ need_value() {
 # Launches the sandbox: everything after the app passes through to the image
 run_app() {
   local work_dir default_strategy=mount
-  # docker run arguments given on the command line, and -p specs
-  local -a user_args=() ports=()
+  # docker run arguments given on the command line, -p specs and nameservers
+  local -a user_args=() ports=() servers=()
 
   while (( $# )); do
     case "$1" in
@@ -687,6 +707,15 @@ run_app() {
         ports+=("$2")
         shift 2
         ;;
+      --dns | --dns=*)
+        # As --dns=<ip> too, the way it's usually given to docker run
+        if [[ "$1" == --dns=* ]]; then set -- --dns "${1#*=}" "${@:2}"; fi
+        need_value "$@"
+        # DOCKERSAND_DNS separates its addresses with spaces
+        [[ "$2" != *[[:space:]]* ]] || die "invalid nameserver: $2 (expected an IP address)"
+        servers+=("$2")
+        shift 2
+        ;;
       -e | --env)
         need_value "$@"
         # Docker fails on an empty name only after a session is made
@@ -702,8 +731,9 @@ run_app() {
       *) break ;;
     esac
   done
-  # Repeatable, and together they replace the environment's ports
+  # Repeatable, and together they replace the environment's
   (( ! ${#ports[@]} )) || export DOCKERSAND_PUBLISH="${ports[*]}"
+  (( ! ${#servers[@]} )) || export DOCKERSAND_DNS="${servers[*]}"
   if (( ! $# )); then
     usage >&2
     exit 1
@@ -717,9 +747,10 @@ run_app() {
   check_opt_ins
   resolve_repo
 
-  # Before prepare_clone, so an invalid port or file doesn't leave a session
-  # behind
+  # Before prepare_clone, so an invalid port, nameserver or file doesn't leave
+  # a session behind
   publish_args
+  dns_args
   resolve_copies
 
   work_dir="/home/work/repos/$repo_dir"

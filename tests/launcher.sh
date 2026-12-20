@@ -287,7 +287,7 @@ test_invalid_sessions_rejected() {
 
 test_valued_switches_need_values() {
   local option suffix argv
-  for option in --session --git-strategy --cp --entrypoint --host-gateway -p --publish -e --env; do
+  for option in --session --git-strategy --cp --entrypoint --host-gateway -p --publish --dns -e --env; do
     for suffix in '' '--ssh test' '-it test'; do
       read -ra argv <<<"$suffix"
       expect_rejected run "$option" "${argv[@]}"
@@ -357,6 +357,32 @@ test_invalid_ports_rejected() {
   expect_rejected FAKE_EGRESS_PROXY=1 run --egress -p 80 test
   grep -Fq "DOCKERSAND_PUBLISH doesn't work with DOCKERSAND_EGRESS=1" "$fixture/stderr" || fail 'missing egress diagnostic'
   echo 'PASS: invalid ports and publishing with egress filtering are rejected'
+}
+
+test_dns_switch_overrides_environment() {
+  run_sandbox
+  assert_no_arg --dns
+  run_sandbox DOCKERSAND_DNS='192.0.2.1 2001:db8::1'
+  option_values --dns
+  [[ "${values[*]}" == '192.0.2.1 2001:db8::1' ]] || fail "unexpected nameservers: ${values[*]}"
+  expect_same_launch DOCKERSAND_DNS=ignored --dns 192.0.2.1 --dns=2001:db8::1 test env
+  run_sandbox DOCKERSAND_DNS=192.0.2.1 --dns '' test env
+  assert_no_arg --dns
+  echo 'PASS: --dns repeats and overrides DOCKERSAND_DNS, including with an empty value'
+}
+
+test_invalid_nameservers_rejected() {
+  local server
+  for server in dns.example.test 192.0.2 192.0.2.1:53 '192.0.2.1 192.0.2.2' -1; do
+    expect_rejected DOCKERSAND_GIT_STRATEGY=clone DOCKERSAND_SESSION=baddns run "--dns=$server" test
+  done
+  expect_rejected DOCKERSAND_GIT_STRATEGY=clone DOCKERSAND_SESSION=baddns DOCKERSAND_DNS=bad run test
+  grep -Fq 'invalid nameserver: bad' "$fixture/stderr" || fail 'missing nameserver diagnostic'
+  [[ ! -e "$XDG_STATE_HOME/dockersand/sessions/$checkout_name/baddns" ]] ||
+    fail 'invalid nameserver left a session behind'
+  expect_rejected FAKE_EGRESS_PROXY=1 run --egress --dns 192.0.2.1 test
+  grep -Fq "DOCKERSAND_DNS doesn't work with DOCKERSAND_EGRESS=1" "$fixture/stderr" || fail 'missing egress diagnostic'
+  echo 'PASS: invalid nameservers and --dns with egress filtering are rejected'
 }
 
 test_egress_switch_needs_running_proxy() {
@@ -1007,6 +1033,8 @@ test_stdin_and_tty_only_on_request
 test_published_ports_default_to_loopback
 test_publish_switches_override_environment
 test_invalid_ports_rejected
+test_dns_switch_overrides_environment
+test_invalid_nameservers_rejected
 test_egress_switch_needs_running_proxy
 test_failed_launch_removes_only_its_new_session
 test_opt_in_values
