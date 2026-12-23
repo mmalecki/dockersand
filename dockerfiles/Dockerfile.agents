@@ -53,7 +53,7 @@ RUN terraform_version="${TERRAFORM_VERSION#v}" \
 # Passes Terraform the token from `--gcloud`
 COPY --chmod=755 dockerfiles/terraform-gcloud.sh /usr/local/bin/terraform
 
-ARG BEADS_VERSION=v1.3.4
+ARG BEADS_VERSION=v1.4.0
 RUN beads_version="${BEADS_VERSION#v}" \
  && beads_archive="beads_${beads_version}_linux_$(dpkg --print-architecture).tar.gz" \
  && beads_url="https://github.com/gastownhall/beads/releases/download/v${beads_version}" \
@@ -94,9 +94,6 @@ ENV PATH="$FNM_DIR:$FNM_DIR/aliases/default/bin:/home/work/.npm/bin:/home/work/.
 
 # Developer privacy: keep Go and gopls telemetry fully off, not just local-only
 RUN go telemetry off
-
-RUN npm config set prefix "/home/work/.npm" \
- && npm -g install chrome-devtools-mcp
 
 COPY --chmod=755 dockerfiles/docker-rootless.sh /usr/local/bin/docker
 ENV XDG_RUNTIME_DIR=/home/work/.docker/run
