@@ -177,6 +177,8 @@ resolve_repo() {
   else
     # Only a directory that Git says is in no repository is mounted by default.
     # After any other error, it may be a checkout that a clone should protect.
+    # That includes "not a git repository: <path>", for a worktree whose
+    # repository is gone. In English, to match on it.
     error="$(LC_ALL=C git rev-parse --show-toplevel 2>&1 >/dev/null)" || true
     if [[ "$error" != *'not a git repository (or any '* && "${DOCKERSAND_GIT_STRATEGY:-}" != mount ]]; then
       echo "$error" >&2
