@@ -55,7 +55,9 @@ state is Docker's (`running`, `paused`), `idle` if there's no container, or `unk
 ## Remotes and identity
 
 The clone gets all the fetch and push URLs of your remotes, with `insteadOf` and `pushInsteadOf` rules already applied,
-since your gitconfig isn't mounted. Resuming a session doesn't update them.
+since your gitconfig isn't mounted. If a URL contains a password or token, the clone keeps it in `.git/config` even
+after you remove it on the host. Resuming a session doesn't update the URLs. Use a Git credential helper on the host
+instead of putting credentials in URLs.
 
 Commits use the name and email Git resolves in your checkout, including conditional includes and `GIT_AUTHOR_*` and
 `GIT_COMMITTER_*` variables.
