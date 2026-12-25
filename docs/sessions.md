@@ -66,4 +66,5 @@ Commits use the name and email Git resolves in your checkout, including conditio
 (such as `core.fsmonitor`) in `.git` that your host's git will execute. It doesn't work in linked worktrees, since their
 `.git` points outside of the mount.
 
-Outside of a Git repository there's nothing to clone, so the current directory is mounted.
+If Git can't find the repository root, dockersand mounts the current directory by default unless it finds a `.git`
+entry here or in a parent directory. In that case, fix the checkout or use `--git-strategy mount` explicitly.

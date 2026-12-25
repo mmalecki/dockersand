@@ -929,6 +929,31 @@ test_identity_outside_git_repository() {
   echo 'PASS: identity outside a git repository'
 }
 
+test_automatic_mount() {
+  local repo="$fixture/project"
+  mkdir -p "$repo/src/lib"
+  run_sandbox DOCKERSAND_GIT_STRATEGY=
+  assert_arg "type=bind,\"src=$repo\",\"dst=/home/work/repos/project\""
+
+  # Git doesn't recognize a checkout missing HEAD.
+  make_repo "$repo"
+  rm "$repo/.git/HEAD"
+  expect_rejected DOCKERSAND_GIT_STRATEGY= run test
+  run_sandbox DOCKERSAND_GIT_STRATEGY= --git-strategy mount test
+  assert_arg "type=bind,\"src=$repo\",\"dst=/home/work/repos/project\""
+
+  (repo="$repo/src/lib"; expect_rejected DOCKERSAND_GIT_STRATEGY= run test)
+  grep -Fq -- '--git-strategy mount' "$fixture/stderr" || fail 'missing mount hint'
+
+  repo="$fixture/orphan"
+  mkdir "$repo"
+  echo 'gitdir: missing' >"$repo/.git"
+  expect_rejected DOCKERSAND_GIT_STRATEGY= run test
+  ln -sf missing "$repo/.git"
+  expect_rejected DOCKERSAND_GIT_STRATEGY= run test
+  echo 'PASS: automatic mount needs a directory without .git here or above'
+}
+
 # Docker splits -v on ':' and parses --mount as CSV, so odd names need quoting.
 # Later tests launch from this repository.
 test_mount_quotes_odd_project_directory() {
@@ -1058,6 +1083,7 @@ test_gh_token_forwarding_is_opt_in
 test_gh_token_failure_prevents_launch
 test_missing_identity_allows_launch
 test_identity_outside_git_repository
+test_automatic_mount
 test_mount_quotes_odd_project_directory
 test_clone_quotes_odd_state_directory
 test_ssh_mounts_quoted_and_known_hosts_read_only
