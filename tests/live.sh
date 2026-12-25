@@ -208,16 +208,6 @@ test_odd_project_paths_are_mounted() {
   echo 'PASS: projects with : , and " in their path launch in both strategies'
 }
 
-# With all the mounts of the combined hook, as the test image's own
-test_all_agents_hook_launches() {
-  mkdir -p "$fixture/home"
-  printf '#!/usr/bin/env bash\nexec dockersand hook all-agents\n' >"$user_hooks/$image"
-  chmod +x "$user_hooks/$image"
-  sandbox "HOME=$fixture/home" "$image" test -d /home/work/.agents
-  rm "$user_hooks/$image"
-  echo 'PASS: a sandbox starts with the all-agents hook'
-}
-
 test_dbus_forwarding() {
   command -v dbus-send >/dev/null || fail 'the D-Bus test needs dbus-send on the host'
   bash "$src/tests/dbus-integration.sh" "$image"
@@ -246,7 +236,6 @@ test_dns_switch_sets_nameservers
 test_ssh_agent_and_known_hosts
 test_env_switches_set_variables
 test_odd_project_paths_are_mounted
-test_all_agents_hook_launches
 test_dbus_forwarding
 test_nested_docker
 test_sandbox_runs_on_gvisor

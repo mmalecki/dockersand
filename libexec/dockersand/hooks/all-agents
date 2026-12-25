@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-set -eo pipefail
+set -e
+hook="$(realpath -- "$0")"
+# shellcheck source=libexec/dockersand/agent.bash
+source "${hook%/*/*}/agent.bash"
 
-# The agents share directories, such as ~/.agents, and Docker refuses to mount
-# to the same place twice
-{
-  dockersand hook claude
-  dockersand hook opencode
-  dockersand hook codex
-  dockersand hook pi
-} | awk '$0 != "--mount" { print; next } { getline mount } !seen[mount]++ { print "--mount"; print mount }'
+# All that the agents' own hooks mount. Not by calling them, as they share
+# .agents, and Docker refuses to mount to the same place twice.
+[[ -e "$HOME/.claude.json" ]] || touch "$HOME/.claude.json"
+home_mount .claude.json
+mount_dirs .claude .codex .config/opencode .local/share/opencode .local/state/opencode .pi .agents
+agent_stdio
