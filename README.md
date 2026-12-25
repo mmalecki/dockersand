@@ -110,7 +110,7 @@ and `0`, `false` or nothing for off; any other value is an error, rather than a 
 | `--gcloud` | `DOCKERSAND_GCLOUD=1` | Forward a Google Cloud access token |
 | `--gh` | `DOCKERSAND_GH=1` | Forward a GitHub token |
 | `--ssh` | `DOCKERSAND_SSH=1` | Forward the SSH agent and known_hosts |
-| `--egress` | `DOCKERSAND_EGRESS=1` | Enable allowlisted egress |
+| `--egress` | `DOCKERSAND_EGRESS=1` | Enable egress proxy |
 | `--ephemeral-tmp` | `DOCKERSAND_EPHEMERAL_TMP=1` | Don't keep a clone session's `/tmp` |
 
 For example: `dockersand run --session feature --ssh --gh codex`.
@@ -328,8 +328,7 @@ likely require adjustment to fit your specific use-case.
 
 It is also possible to allow access to an inference provider running on the host, as `host.docker.internal`, by
 uncommenting `http_access allow host_services` rules in configuration, but
-keep in mind that your host's firewall will treat this traffic like any other,
-so you may need to open up some ports.
+keep in mind that your host's firewall will treat this traffic like any other, so you may need to open up some ports.
 
 ### gcloud
 
