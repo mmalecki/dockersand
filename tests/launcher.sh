@@ -559,18 +559,18 @@ test_hooks_call_other_hooks() {
 }
 
 # As published, and built by docker-bake.hcl
-test_chromium_images_get_their_apps_hooks() {
+test_browser_images_get_their_apps_hooks() {
   local app dir
   for app in claude:.claude codex:.codex opencode:.config/opencode pi:.pi; do
     dir="${app#*:}" app="${app%%:*}"
-    run_sandbox "HOME=$fixture/hook-home" "$app-chromium"
+    run_sandbox "HOME=$fixture/hook-home" "$app-browsers"
     assert_arg "type=bind,\"src=$fixture/hook-home/$dir\",\"dst=/home/work/$dir\""
   done
-  run_sandbox "HOME=$fixture/hook-home" all-agents-chromium
+  run_sandbox "HOME=$fixture/hook-home" all-agents-browsers
   for dir in .claude .codex .config/opencode .pi; do
     assert_arg "type=bind,\"src=$fixture/hook-home/$dir\",\"dst=/home/work/$dir\""
   done
-  echo 'PASS: <app>-chromium images get the bundled hook of their app'
+  echo 'PASS: <app>-browsers images get the bundled hook of their app'
 }
 
 # Rather than the bundled hook in its place, which could mount more
@@ -1045,7 +1045,7 @@ test_user_hooks_run_for_bare_apps
 test_path_hooks_do_not_run
 test_user_hooks_replace_bundled_ones
 test_hooks_call_other_hooks
-test_chromium_images_get_their_apps_hooks
+test_browser_images_get_their_apps_hooks
 test_hooks_that_cannot_run_fail_the_launch
 test_relative_config_home_is_ignored
 test_hook_command_prints_a_hooks_arguments
