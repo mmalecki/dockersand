@@ -392,6 +392,8 @@ test_egress_switch_needs_running_proxy() {
   assert_no_arg --add-host
   expect_same_launch DOCKERSAND_EGRESS=0 FAKE_EGRESS_PROXY=1 --egress test env
   expect_rejected run --egress test
+  expect_rejected FAKE_EGRESS_PROXY=1 FAKE_ENGINE=26.1.5 run --egress test
+  grep -Fq 'Docker Engine 28' "$fixture/stderr" || fail 'missing Docker upgrade instructions'
   local bridge
   for bridge in 'bridge true  ' 'bridge true isolated ' 'bridge true  isolated' 'bridge false isolated isolated'; do
     expect_rejected FAKE_EGRESS_PROXY=1 "FAKE_BRIDGE=$bridge" run --egress test

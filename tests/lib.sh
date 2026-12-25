@@ -54,6 +54,10 @@ checkout_name() {
 install_fake_docker() {
   cat >"$fixture/bin/docker" <<'EOF'
 #!/usr/bin/env bash
+if [[ "$1" == version && "${FAKE_EGRESS_PROXY:-}" == 1 ]]; then
+  echo "${FAKE_ENGINE-28.0.0}"
+  exit 0
+fi
 if [[ "$1 $2" == 'network inspect' && "${FAKE_EGRESS_PROXY:-}" == 1 ]]; then
   echo "${FAKE_BRIDGE-bridge true isolated isolated}"
   exit 0
