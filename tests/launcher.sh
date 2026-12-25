@@ -527,6 +527,9 @@ test_hooks_call_other_hooks() {
   for dir in .claude .codex .config/opencode .pi; do
     assert_arg "type=bind,\"src=$fixture/hook-home/$dir\",\"dst=/home/work/$dir\""
   done
+  # Docker refuses to mount to the same place twice
+  option_values --mount
+  [[ -z "$(printf '%s\n' "${values[@]}" | sort | uniq -d)" ]] || fail "duplicate mounts: ${values[*]}"
   rm "$fixture/bin/dockersand"
   # With this launcher on PATH already, the hook's PATH is left as it is
   ln -sr "$src/bin/dockersand" "$fixture/bin/dockersand"

@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
-set -e
+set -eo pipefail
 
-dockersand hook claude
-dockersand hook opencode
-dockersand hook codex
-dockersand hook pi
+# The agents share directories, such as ~/.agents, and Docker refuses to mount
+# to the same place twice
+{
+  dockersand hook claude
+  dockersand hook opencode
+  dockersand hook codex
+  dockersand hook pi
+} | awk '$0 != "--mount" { print; next } { getline mount } !seen[mount]++ { print "--mount"; print mount }'
