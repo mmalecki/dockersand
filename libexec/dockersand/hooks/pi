@@ -5,5 +5,4 @@ hook="$(realpath -- "$0")"
 source "${hook%/*/*}/agent.bash"
 
 mount_dirs .pi .agents
-printf '%s\n' -e PARALLEL_API_KEY
 agent_stdio
