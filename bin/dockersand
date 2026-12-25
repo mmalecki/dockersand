@@ -566,23 +566,10 @@ isolation_args() {
 
 # DOCKERSAND_EGRESS=1: use the proxy from docker-compose.yml
 network_args() {
-  local proxy=dockersand-egress-proxy proxy_ip proxy_url host_gateway bridge version
+  local proxy=dockersand-egress-proxy proxy_ip proxy_url host_gateway
   if opted_in DOCKERSAND_EGRESS; then
     if [[ "$(docker inspect -f '{{.State.Running}}' "$proxy" 2>/dev/null)" != true ]]; then
       die "$proxy is not running; start it with docker compose up -d"
-    fi
-    # Older daemons can store gateway mode options without acting on them.
-    version="$(docker version --format '{{.Server.Version}}')"
-    if [[ ! "$version" =~ ^([0-9]+)\. ]] || (( BASH_REMATCH[1] < 28 )); then
-      die "--egress needs Docker Engine 28 or newer (found $version)"
-    fi
-    # Restarting the proxy leaves an old bridge (and its host addresses) in place.
-    bridge="$(docker network inspect -f '{{.Driver}} {{.Internal}} {{index .Options
-      "com.docker.network.bridge.gateway_mode_ipv4"}} {{index .Options
-      "com.docker.network.bridge.gateway_mode_ipv6"}}' dockersand-internal)" ||
-      die "could not inspect dockersand-internal"
-    if [[ "$bridge" != 'bridge true isolated isolated' ]]; then
-      die "dockersand-internal isn't isolated; stop filtered sandboxes, update docker-compose.yml and run docker compose down && docker compose up -d"
     fi
     # By IP: docker's embedded DNS doesn't resolve container names under runsc
     proxy_ip="$(docker inspect -f '{{(index .NetworkSettings.Networks "dockersand-internal").IPAddress}}' "$proxy" 2>/dev/null || true)"

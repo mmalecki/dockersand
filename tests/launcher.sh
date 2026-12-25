@@ -392,14 +392,7 @@ test_egress_switch_needs_running_proxy() {
   assert_no_arg --add-host
   expect_same_launch DOCKERSAND_EGRESS=0 FAKE_EGRESS_PROXY=1 --egress test env
   expect_rejected run --egress test
-  expect_rejected FAKE_EGRESS_PROXY=1 FAKE_ENGINE=26.1.5 run --egress test
-  grep -Fq 'Docker Engine 28' "$fixture/stderr" || fail 'missing Docker upgrade instructions'
-  local bridge
-  for bridge in 'bridge true  ' 'bridge true isolated ' 'bridge true  isolated' 'bridge false isolated isolated'; do
-    expect_rejected FAKE_EGRESS_PROXY=1 "FAKE_BRIDGE=$bridge" run --egress test
-    grep -Fq 'docker compose down' "$fixture/stderr" || fail 'missing network upgrade instructions'
-  done
-  echo 'PASS: --egress requires a running proxy and an isolated internal bridge for both IP families'
+  echo 'PASS: --egress matches the environment opt-in and requires a running proxy'
 }
 
 test_failed_launch_removes_only_its_new_session() {

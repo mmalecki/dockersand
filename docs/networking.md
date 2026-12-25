@@ -17,7 +17,7 @@ dockersand run --egress <app>
 
 **Upgrading an existing proxy:** Stop all sandboxes using `--egress`, update your copy of `docker-compose.yml`,
 then run `docker compose down && docker compose up -d` from its directory. Restarting Squid alone doesn't replace
-the old network.
+the old network. The launcher doesn't check the bridge settings, so an old network can still expose host services.
 
 There are two configurations, picked in `docker-compose.yml`:
 
