@@ -564,13 +564,20 @@ isolation_args() {
   fi
 }
 
-# DOCKERSAND_EGRESS=1: no direct network, only allowlisted domains via the
-# proxy from docker-compose.yml
+# DOCKERSAND_EGRESS=1: use the proxy from docker-compose.yml
 network_args() {
-  local proxy=dockersand-egress-proxy proxy_ip proxy_url host_gateway
+  local proxy=dockersand-egress-proxy proxy_ip proxy_url host_gateway bridge
   if opted_in DOCKERSAND_EGRESS; then
     if [[ "$(docker inspect -f '{{.State.Running}}' "$proxy" 2>/dev/null)" != true ]]; then
       die "$proxy is not running; start it with docker compose up -d"
+    fi
+    # Restarting the proxy leaves an old bridge (and its host addresses) in place.
+    bridge="$(docker network inspect -f '{{.Driver}} {{.Internal}} {{index .Options
+      "com.docker.network.bridge.gateway_mode_ipv4"}} {{index .Options
+      "com.docker.network.bridge.gateway_mode_ipv6"}}' dockersand-internal)" ||
+      die "could not inspect dockersand-internal"
+    if [[ "$bridge" != 'bridge true isolated isolated' ]]; then
+      die "dockersand-internal isn't isolated; stop filtered sandboxes, update docker-compose.yml and run docker compose down && docker compose up -d"
     fi
     # By IP: docker's embedded DNS doesn't resolve container names under runsc
     proxy_ip="$(docker inspect -f '{{(index .NetworkSettings.Networks "dockersand-internal").IPAddress}}' "$proxy" 2>/dev/null || true)"
@@ -662,7 +669,7 @@ run options:
   --gcloud               Forward a Google Cloud token (DOCKERSAND_GCLOUD=1)
   --gh                   Forward a GitHub token (DOCKERSAND_GH=1)
   --ssh                  Forward the SSH agent and known_hosts (DOCKERSAND_SSH=1)
-  --egress               Enable allowlisted egress (DOCKERSAND_EGRESS=1)
+  --egress               Use the egress proxy (DOCKERSAND_EGRESS=1)
 EOF
 }
 
