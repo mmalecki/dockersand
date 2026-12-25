@@ -42,8 +42,8 @@ dockersand run -it alpine
 
 ## What it does and doesn't protect
 
-By default, the sandbox runs on gVisor and gets a clone of your repository, your Git name and email, and nothing else
-from your home directory. SSH, GitHub, gcloud and D-Bus access are all opt-in. Mind the gaps, though:
+By default, the sandbox runs on gVisor. It gets a clone of your repository, plus your Git name and email.
+SSH agent, GitHub CLI, gcloud and D-Bus forwarding are all opt-in. Mind the gaps, though:
 
 * **Network access is open** unless you use [`--egress`](docs/networking.md#egress-filtering), and that includes
   services on your host.
@@ -55,6 +55,8 @@ from your home directory. SSH, GitHub, gcloud and D-Bus access are all opt-in. M
 * **`--git-strategy mount` exposes your actual checkout**, `.git` included, with the same problem. It's also what you
   get outside of a Git repository.
 * **`--dind` gives up gVisor** for plain `runc`, with `SYS_ADMIN` and without seccomp.
+* **Credentials in [Git remote URLs](docs/sessions.md#remotes-and-identity) go into the clone**, even without
+  `--gh` or `--ssh`. That includes tokens added by Git URL rewrites.
 * **Forwarded credentials are usable by the sandbox**, for anything they allow. A `--gh` token stays valid after it
   quits.
 
