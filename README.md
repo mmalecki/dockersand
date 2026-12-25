@@ -78,7 +78,7 @@ passed to it.
 | `--gcloud` | `DOCKERSAND_GCLOUD` | Forward a [Google Cloud access token](docs/integrations.md#google-cloud) |
 | `--dbus` | `DOCKERSAND_DBUS` | Forward the [session bus](docs/integrations.md#d-bus), for notifications and secrets |
 | `--dind` | `DOCKERSAND_DIND` | Enable [nested Docker](docs/integrations.md#docker) |
-| `--egress` | `DOCKERSAND_EGRESS` | Only allow network access through the [egress proxy](docs/networking.md#egress-filtering) |
+| `--egress` | `DOCKERSAND_EGRESS` | Use the [egress proxy](docs/networking.md#egress-filtering) (Docker Engine 28+) |
 | `-p`, `--publish <spec>` | `DOCKERSAND_PUBLISH` | [Publish a port](docs/networking.md#publishing-ports), on `127.0.0.1` by default |
 | `--dns <ip>` | `DOCKERSAND_DNS` | Use [this nameserver](docs/networking.md#dns) instead of the host's |
 | `--host-gateway <name>` | `DOCKERSAND_HOST_GATEWAY` | Name the host (`host.docker.internal` by default) |
