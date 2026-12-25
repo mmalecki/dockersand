@@ -515,7 +515,7 @@ test_user_hooks_replace_bundled_ones() {
 
 # With `dockersand hook <app>`, which is this launcher whatever PATH has
 test_hooks_call_other_hooks() {
-  local dir name
+  local name
   write_hook "$user_hooks/my-claude" 'exec dockersand hook claude'
   write_hook "$fixture/bin/dockersand" 'printf "%s\n" -e PATH_LAUNCHER=1'
   run_sandbox "HOME=$fixture/hook-home" my-claude
@@ -523,10 +523,6 @@ test_hooks_call_other_hooks() {
   assert_no_arg PATH_LAUNCHER=1
   # Only the hook gets the launcher's directory on its PATH
   [[ "$(<"$FAKE_DOCKER_ARGS_FILE.path")" == "$PATH" ]] || fail "Docker's PATH differs from the launcher's"
-  run_sandbox "HOME=$fixture/hook-home" all-agents
-  for dir in .claude .codex .config/opencode .pi; do
-    assert_arg "type=bind,\"src=$fixture/hook-home/$dir\",\"dst=/home/work/$dir\""
-  done
   rm "$fixture/bin/dockersand"
   # With this launcher on PATH already, the hook's PATH is left as it is
   ln -sr "$src/bin/dockersand" "$fixture/bin/dockersand"
@@ -539,10 +535,6 @@ test_hooks_call_other_hooks() {
   run_sandbox "HOME=$fixture/hook-home" my-claude
   assert_arg USER_HOOK=1
   assert_no_arg_matching '*"dst=/home/work/.claude"*'
-  run_sandbox "HOME=$fixture/hook-home" all-agents
-  assert_arg USER_HOOK=1
-  assert_no_arg_matching '*"dst=/home/work/.claude"*'
-  assert_arg "type=bind,\"src=$fixture/hook-home/.codex\",\"dst=/home/work/.codex\""
   # From the user's hook for the same app, it is the bundled hook: the user's
   # adds to it. Also when another hook called the user's.
   write_hook "$user_hooks/claude" 'dockersand hook claude; printf "%s\n" -e USER_HOOK=1'
@@ -566,10 +558,6 @@ test_browser_images_get_their_apps_hooks() {
     run_sandbox "HOME=$fixture/hook-home" "$app-browsers"
     assert_arg "type=bind,\"src=$fixture/hook-home/$dir\",\"dst=/home/work/$dir\""
   done
-  run_sandbox "HOME=$fixture/hook-home" all-agents-browsers
-  for dir in .claude .codex .config/opencode .pi; do
-    assert_arg "type=bind,\"src=$fixture/hook-home/$dir\",\"dst=/home/work/$dir\""
-  done
   echo 'PASS: <app>-browsers images get the bundled hook of their app'
 }
 
@@ -581,7 +569,7 @@ test_hooks_that_cannot_run_fail_the_launch() {
   write_hook "$user_hooks/claude" 'printf "%s\n" -e USER_HOOK=1; exit 3'
   expect_rejected "HOME=$fixture/hook-home" run claude
   # Also one that another hook calls
-  expect_rejected "HOME=$fixture/hook-home" run all-agents
+  expect_rejected "HOME=$fixture/hook-home" run claude-browsers
   rm "$user_hooks/claude"
   echo 'PASS: a hook that is not executable, or fails, fails the launch'
 }

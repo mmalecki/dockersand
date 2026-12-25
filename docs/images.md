@@ -4,7 +4,6 @@
 | --- | --- |
 | `agents` | Base for the others: common development tools, `docker`, `gh`, `gcloud`, `terraform`, `bd` |
 | `claude`, `codex`, `opencode`, `pi` | An agent each |
-| `all-agents` | All of the agents |
 | `bash` | A shell in the environment the agents run in |
 | `agents-browsers`, `<image>-browsers` | The same, with [browsers](#browsers) |
 
@@ -33,6 +32,26 @@ docker build -t claude -f dockerfiles/Dockerfile.claude .
 
 Pass `--build-arg BASE=<image>` to build an agent on another base. The images' user has a UID of 1000, pass
 `--build-arg WORK_UID="$(id -u)"` when building `agents` to change it.
+
+## Combining agents
+
+To have one agent call another, build it on top of the other's image. This is Claude Code with Codex available to it:
+
+```sh
+docker build --build-arg BASE=codex -t claude-codex -f dockerfiles/Dockerfile.claude .
+```
+
+Then give it the configuration of both, in `~/.config/dockersand/hooks/claude-codex` (make it executable):
+
+```sh
+#!/usr/bin/env bash
+set -e
+dockersand hook claude
+mkdir -p "$HOME/.codex"
+printf '%s\n' --mount "type=bind,src=$HOME/.codex,dst=/home/work/.codex"
+```
+
+The sandbox can then change both agents' configuration, and use both logins.
 
 ## Browsers
 
