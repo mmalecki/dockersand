@@ -4,7 +4,7 @@ RUN apt update -y && apt upgrade -y \
  && apt install -y --no-install-recommends \
     ca-certificates git curl wget unzip zip xz-utils dnsutils \
     ripgrep fd-find jq less file tree procps shellcheck poppler-utils fish \
-    build-essential python3 python3-pip python3-venv \
+    build-essential python3 python3-pip python3-venv python-is-python3 \
     golang-go gopls delve \
     openssh-client netcat-openbsd gnupg uidmap slirp4netns iproute2 \
     dbus-bin libnotify-bin libsecret-tools \
@@ -53,7 +53,7 @@ RUN terraform_version="${TERRAFORM_VERSION#v}" \
 # Passes Terraform the token from `--gcloud`
 COPY --chmod=755 dockerfiles/terraform-gcloud.sh /usr/local/bin/terraform
 
-ARG BEADS_VERSION=v1.3.4
+ARG BEADS_VERSION=v1.4.0
 RUN beads_version="${BEADS_VERSION#v}" \
  && beads_archive="beads_${beads_version}_linux_$(dpkg --print-architecture).tar.gz" \
  && beads_url="https://github.com/gastownhall/beads/releases/download/v${beads_version}" \
@@ -94,9 +94,6 @@ ENV PATH="$FNM_DIR:$FNM_DIR/aliases/default/bin:/home/work/.npm/bin:/home/work/.
 
 # Developer privacy: keep Go and gopls telemetry fully off, not just local-only
 RUN go telemetry off
-
-RUN npm config set prefix "/home/work/.npm" \
- && npm -g install chrome-devtools-mcp
 
 COPY --chmod=755 dockerfiles/docker-rootless.sh /usr/local/bin/docker
 ENV XDG_RUNTIME_DIR=/home/work/.docker/run
