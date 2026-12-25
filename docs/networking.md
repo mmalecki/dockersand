@@ -31,8 +31,9 @@ In the active Squid configuration, set `host_ports` to the service's port and un
 `http_access allow host_services host_ports`. Run `docker compose up -d --force-recreate` to apply the change.
 
 For example, point your client at `http://host.docker.internal:9931/v1`. The client must use the HTTP proxy.
-Squid resolves the name and connects through its other network, so the service must listen on an address reachable
-from that network (not just `127.0.0.1`) and the host firewall must allow the connection.
+Squid resolves the name to Docker's `host-gateway`, normally the host address on the default bridge (`docker0`),
+not the gateway of `dockersand-egress`. The service must listen on that address (not just `127.0.0.1`) and the host
+firewall must allow the connection from the proxy.
 
 ## Accessing the host
 

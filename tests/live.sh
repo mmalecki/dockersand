@@ -166,7 +166,7 @@ test_published_ports_stay_on_loopback() {
 # Only on a disposable daemon: the launcher uses fixed proxy and network names.
 test_egress() (
   cd "$fixture"
-  cp -r "$src/egress-proxy" proxy
+  cp -R "$src/egress-proxy" proxy
   cd proxy
   export COMPOSE_PROJECT_NAME="dockersand-test-$$"
   host="$(docker network inspect -f '{{(index .IPAM.Config 0).Gateway}}' bridge)"
@@ -192,6 +192,8 @@ test_egress() (
   sed -i 's/^# http_access allow host_services/http_access allow host_services/' squid.permissive.conf
   docker compose up -d --force-recreate
   [[ "$(request "$url")" == 'test model' ]] || fail 'host service unavailable through Squid'
+  status="$(request -o /dev/null -w '%{http_code}' http://host.docker.internal:9932/models)"
+  [[ "$status" == 403 ]] || fail "expected Squid to deny other host ports, got $status"
   sandbox --egress "$image" sh -ec '
     if curl --noproxy "*" --max-time 3 -s -o /dev/null "$1"; then exit 1; fi
   ' sh "http://$host:9931/models"
