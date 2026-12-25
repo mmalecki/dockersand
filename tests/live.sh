@@ -213,7 +213,7 @@ test_dbus_forwarding() {
   bash "$src/tests/dbus-integration.sh" "$image"
 }
 
-# Mount mode from the repository root, as the README runs it
+# Mount mode from the repository root, as CONTRIBUTING.md runs it
 test_nested_docker() {
   (cd "$src" && sandbox DOCKERSAND_DIND=1 "$image" bash tests/dind.sh)
 }

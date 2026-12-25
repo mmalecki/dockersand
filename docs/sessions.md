@@ -1,0 +1,69 @@
+# Sessions
+
+In a Git repository, the sandbox works in a clone of its own, so it can't touch your working copy or `.git`. Each
+`dockersand run` starts a new session with a new clone, unless you pass `--session <name>` to resume one (or to name a
+new one).
+
+The clone starts on your current branch, with your branches, tags and remotes. It doesn't have uncommitted changes,
+stashes or untracked files. A session can only run in one sandbox at a time.
+
+## Getting work out
+
+Either have the agent push a branch or open a PR (you'll need `--ssh` or `--gh` for that), or fetch from the clone. The
+command is printed when the session starts:
+
+```sh
+git fetch ~/.local/state/dockersand/sessions/<checkout>/<session>/repos/<repo-name> <branch>
+```
+
+Don't run git inside of that directory, since the sandbox controls the hooks and config there.
+
+Keep in mind that the clone only protects your working copy. With `--ssh`, the sandbox can push to your remotes.
+
+## Copying files in
+
+`--cp <file>` copies a file from your checkout to the same path in the clone. Repeat it for more files:
+
+```sh
+dockersand run --cp .env --cp config/local.yml claude
+```
+
+The files are copied on every launch with `--cp`, over the ones in the clone. If they're not in `.gitignore`, the agent
+might commit them.
+
+## What's kept
+
+A session is a directory in `~/.local/state/dockersand/sessions/<checkout>`, readable only by you:
+
+```
+<session>/
+  repos/   ~/repos in the sandbox: the clone, and any worktrees created next to it
+  tmp/     /tmp in the sandbox
+```
+
+Everything else is gone when the sandbox quits. Sessions are never cleaned up, so delete the directories of those you
+no longer need.
+
+`--ephemeral-tmp` uses a temporary `/tmp` instead of the saved one. It can also be faster for builds that use `/tmp`
+heavily, since the saved one is a mount from the host.
+
+## Listing
+
+`dockersand sessions list` prints each session's name, state, creation time, directory, container name and command. The
+state is Docker's (`running`, `paused`), `idle` if there's no container, or `unknown` if Docker couldn't be reached.
+
+## Remotes and identity
+
+The clone gets all the fetch and push URLs of your remotes, with `insteadOf` and `pushInsteadOf` rules already applied,
+since your gitconfig isn't mounted. Resuming a session doesn't update them.
+
+Commits use the name and email Git resolves in your checkout, including conditional includes and `GIT_AUTHOR_*` and
+`GIT_COMMITTER_*` variables.
+
+## Mount mode
+
+`--git-strategy mount` works directly in your checkout, and saves no session. The sandbox can then plant hooks or config
+(such as `core.fsmonitor`) in `.git` that your host's git will execute. It doesn't work in linked worktrees, since their
+`.git` points outside of the mount.
+
+Outside of a Git repository there's nothing to clone, so the current directory is mounted.
