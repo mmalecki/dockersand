@@ -163,6 +163,43 @@ test_published_ports_stay_on_loopback() {
   echo 'PASS: published ports are reachable on loopback only'
 }
 
+# Only on a disposable daemon: the launcher uses fixed proxy and network names.
+test_egress() (
+  cd "$fixture"
+  cp -R "$src/egress-proxy" proxy
+  cd proxy
+  export COMPOSE_PROJECT_NAME="dockersand-test-$$"
+  host="$(docker network inspect -f '{{(index .IPAM.Config 0).Gateway}}' bridge)"
+  mkdir www
+  echo 'test model' >www/models
+  python3 -m http.server 9931 --bind "$host" --directory www &
+  server=$!
+  trap 'kill "$server" || true; docker compose down' EXIT
+  wait_for curl --noproxy '*' -fs -o /dev/null "http://$host:9931/models" || fail 'host fixture did not start'
+  docker compose up -d
+  network="$(docker network inspect -f '{{.Id}}' dockersand-internal)"
+  addresses="$(ip -o addr show dev "br-${network:0:12}")"
+  [[ -z "$addresses" ]] || fail "internal bridge has host addresses: $addresses"
+
+  # Squid may not yet be listening when Compose returns.
+  request() {
+    sandbox --egress "$image" curl -sS --max-time 5 --retry-connrefused --retry 5 --retry-max-time 15 "$@"
+  }
+  url=http://host.docker.internal:9931/models
+  status="$(request -o /dev/null -w '%{http_code}' "$url")"
+  [[ "$status" == 403 ]] || fail "expected Squid to deny the host by default, got $status"
+
+  sed -i 's/^# http_access allow host_services/http_access allow host_services/' squid.permissive.conf
+  docker compose up -d --force-recreate
+  [[ "$(request "$url")" == 'test model' ]] || fail 'host service unavailable through Squid'
+  status="$(request -o /dev/null -w '%{http_code}' http://host.docker.internal:9932/models)"
+  [[ "$status" == 403 ]] || fail "expected Squid to deny other host ports, got $status"
+  sandbox --egress "$image" sh -ec '
+    if curl --noproxy "*" --max-time 3 -s -o /dev/null "$1"; then exit 1; fi
+  ' sh "http://$host:9931/models"
+  echo 'PASS: --egress allows host inference only through Squid and only when configured'
+)
+
 test_dns_switch_sets_nameservers() {
   local out
   out="$(sandbox --dns 192.0.2.1 --dns=192.0.2.2 "$image" sed -n 's/^nameserver //p' /etc/resolv.conf)"
@@ -232,6 +269,7 @@ test_clone_mode_leaves_the_checkout_alone
 test_clone_sessions_resume_with_their_tmp
 test_sessions_list_follows_a_running_session
 test_published_ports_stay_on_loopback
+if [[ "${1:-}" == --egress ]]; then test_egress; fi
 test_dns_switch_sets_nameservers
 test_ssh_agent_and_known_hosts
 test_env_switches_set_variables

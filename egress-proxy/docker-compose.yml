@@ -1,7 +1,7 @@
 # Egress filtering for sandboxed workloads.
 #
-# Workload containers join dockersand-internal, which has no route out. The proxy
-# sits on both networks and only forwards to domains allowlisted in squid.conf.
+# Only the proxy joins both networks. Mount squid.conf instead of
+# squid.permissive.conf below to restrict it to an allowlist.
 #
 #   docker compose up -d
 #   DOCKERSAND_EGRESS=1 dockersand run <app> [args...]
@@ -27,5 +27,9 @@ networks:
     name: dockersand-internal
     internal: true
     enable_ipv6: true
+    # internal alone leaves host services reachable on the bridge.
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
+      com.docker.network.bridge.gateway_mode_ipv6: isolated
   dockersand-egress:
     name: dockersand-egress

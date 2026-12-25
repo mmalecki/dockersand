@@ -5,22 +5,35 @@ By default, the sandbox can access the internet, your local network, and the hos
 ## Egress filtering
 
 `--egress` puts the sandbox in a network with no route to the outside, except through a Squid proxy for HTTP and SSH.
-Start the proxy first, from `egress-proxy` in a checkout, or a copy of `<prefix>/share/dockersand/egress-proxy`:
+It needs Docker Engine 28 or newer for [isolated gateway mode](https://docs.docker.com/engine/network/port-publishing/#gateway-modes).
+The internal bridge has no host address on either IPv4 or IPv6. Sandboxes on it can still reach each other.
+
+Start the proxy from `egress-proxy` in a checkout, or a copy of `<prefix>/share/dockersand/egress-proxy`:
 
 ```sh
-cd egress-proxy
-docker compose up -d
+(cd egress-proxy && docker compose up -d)
 dockersand run --egress <app>
 ```
 
+**Upgrading an existing proxy:** Stop all sandboxes using `--egress`, update your copy of `docker-compose.yml`,
+then run `docker compose down && docker compose up -d` from its directory. Restarting Squid alone doesn't replace
+the old network. The launcher doesn't check the bridge settings, so an old network can still expose host services.
+
 There are two configurations, picked in `docker-compose.yml`:
 
-* `squid.permissive.conf` (the default) allows everything except your private network and the host.
+* `squid.permissive.conf` (the default) blocks the addresses in `private.acl`. Public addresses, including the host's
+  public IP, are allowed.
 * `squid.conf` only allows major inference providers, GitHub, npm and PyPI. You'll most likely need to adjust it.
 
-To allow access to a service on the host, such as an inference provider, uncomment the
-`http_access allow host_services` rules, and set the port in `host_ports`. Your host's firewall will treat this traffic
-like any other, so you may need to open up some ports.
+### Inference on the host
+
+In the active Squid configuration, set `host_ports` to the service's port and uncomment
+`http_access allow host_services host_ports`. Run `docker compose up -d --force-recreate` to apply the change.
+
+For example, point your client at `http://host.docker.internal:9931/v1`. The client must use the HTTP proxy.
+Squid resolves the name to Docker's `host-gateway`, normally the host address on the default bridge (`docker0`),
+not the gateway of `dockersand-egress`. The service must listen on that address (not just `127.0.0.1`) and the host
+firewall must allow the connection from the proxy.
 
 ## Accessing the host
 

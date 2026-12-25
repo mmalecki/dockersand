@@ -71,4 +71,4 @@ jobs:
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 
       - name: Test real sandboxes
-        run: bash tests/live.sh
+        run: bash tests/live.sh --egress
