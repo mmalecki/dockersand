@@ -137,7 +137,7 @@ For an app, dockersand runs the first of these that exists:
 
 1. `~/.config/dockersand/hooks/<app>` (or under `$XDG_CONFIG_HOME`, if set): your own hooks
 2. `<prefix>/libexec/dockersand/hooks/<app>`, or `libexec/dockersand/hooks` in a checkout: the bundled hooks,
-   for `claude`, `codex`, `opencode`, `pi` and `all-agents`, and their `-chromium` images
+   for `claude`, `codex`, `opencode`, `pi` and `all-agents`, and their `-browsers` images
 
 So a hook of yours replaces the bundled one of the same name, and only one hook runs. If it fails, or isn't
 executable, so does the launch.
