@@ -1,5 +1,4 @@
-# Builds every image in dockerfiles/: `agents`, `agents-browsers` on it, and
-# each app twice, as <app> on `agents` and <app>-browsers on `agents-browsers`.
+# Builds `agents`, its variants, and each app on each of those bases.
 # Each image builds on its base from the same run, never on a stale copy.
 
 # Tags the images go under, before their names: empty for bare names, such as
@@ -23,7 +22,7 @@ function "tag" {
 }
 
 group "default" {
-  targets = ["agents", "agents-browsers", "apps"]
+  targets = ["agents", "variants", "apps"]
 }
 
 target "image" {
@@ -40,13 +39,26 @@ target "agents" {
   tags = [tag("agents")]
 }
 
-target "agents-browsers" {
+# Extra bases built on agents and the tools to check in each app.
+function "variant_checks" {
+  params = []
+  result = {
+    agents-browsers = "chromium --version && firefox-esr --version"
+    agents-hardware = "cad --version && kicad-cli version && ngspice --version"
+  }
+}
+
+target "variants" {
+  name = base
+  matrix = {
+    base = keys(variant_checks())
+  }
   inherits = ["image"]
-  dockerfile = "dockerfiles/Dockerfile.browsers"
+  dockerfile = "dockerfiles/Dockerfile.${trimprefix(base, "agents-")}"
   contexts = {
     agents = "target:agents"
   }
-  tags = [tag("agents-browsers")]
+  tags = [tag(base)]
 }
 
 # Not a variable, which the environment could change
@@ -55,17 +67,22 @@ function "apps" {
   result = ["bash", "claude", "codex", "opencode", "pi"]
 }
 
-# The image of app on base: <app> on `agents`, <app>-browsers on `agents-browsers`
+function "bases" {
+  params = []
+  result = concat(["agents"], keys(variant_checks()))
+}
+
+# Use the base's suffix, e.g. claude-hardware on agents-hardware.
 function "app_image" {
   params = [app, base]
-  result = base == "agents" ? app : "${app}-browsers"
+  result = replace(base, "agents", app)
 }
 
 target "apps" {
   name = app_image(app, base)
   matrix = {
     app = apps()
-    base = ["agents", "agents-browsers"]
+    base = bases()
   }
   inherits = ["image"]
   dockerfile = "dockerfiles/Dockerfile.${app}"
@@ -85,11 +102,11 @@ target "checks" {
   name = "check-${app_image(app, base)}"
   matrix = {
     app = apps()
-    base = ["agents", "agents-browsers"]
+    base = bases()
   }
   dockerfile-inline = <<-EOT
     FROM image
-    RUN ${join(" && ", formatlist("%s --version", concat([app], base == "agents" ? [] : ["chromium", "firefox-esr"])))}
+    RUN ${join(" && ", compact(["${app} --version", lookup(variant_checks(), base, "")]))}
   EOT
   contexts = {
     image = "target:${app_image(app, base)}"
