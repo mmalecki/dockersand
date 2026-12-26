@@ -150,7 +150,7 @@ bind_mount() {
 # path rp_repo; subdir, PWD relative to it; and in_repo, whether it's a git
 # repository.
 resolve_repo() {
-  local rp_pwd rp_home gd_pwd gd_repo
+  local rp_pwd rp_home gd_pwd gd_repo error
   rp_pwd="$(realpath "$PWD")"
   subdir=""
   in_repo=0
@@ -175,6 +175,15 @@ resolve_repo() {
       die "refusing to mount $repo (PWD not under toplevel)"
     fi
   else
+    # Only a directory that Git says is in no repository is mounted by default.
+    # After any other error, it may be a checkout that a clone should protect.
+    # That includes "not a git repository: <path>", for a worktree whose
+    # repository is gone. In English, to match on it.
+    error="$(LC_ALL=C git rev-parse --show-toplevel 2>&1 >/dev/null)" || true
+    if [[ "$error" != *'not a git repository (or any '* && "${DOCKERSAND_GIT_STRATEGY:-}" != mount ]]; then
+      echo "$error" >&2
+      die "git failed in $rp_pwd; fix that, or use --git-strategy mount to mount the directory itself"
+    fi
     repo="$rp_pwd"
     rp_repo="$rp_pwd"
   fi

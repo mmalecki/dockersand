@@ -931,6 +931,21 @@ test_identity_outside_git_repository() {
   echo 'PASS: identity outside a git repository'
 }
 
+# Rather than mounting a checkout that a clone was meant to protect
+test_git_errors_prevent_launch() {
+  local repo="$fixture/broken"
+  make_repo "$repo"
+  git -C "$repo" config core.repositoryFormatVersion 99
+  expect_rejected DOCKERSAND_GIT_STRATEGY= run test
+  grep -q 'git repo version' "$fixture/stderr" || fail "Git's error not shown: $(<"$fixture/stderr")"
+  # Unless asked to
+  run_sandbox DOCKERSAND_GIT_STRATEGY=mount
+  # A plain directory is no error
+  repo="$fixture/plain"
+  run_sandbox DOCKERSAND_GIT_STRATEGY=
+  echo 'PASS: Git errors other than a missing repository prevent launch, except in mount mode'
+}
+
 # Docker splits -v on ':' and parses --mount as CSV, so odd names need quoting.
 # Later tests launch from this repository.
 test_mount_quotes_odd_project_directory() {
@@ -1060,6 +1075,7 @@ test_gh_token_forwarding_is_opt_in
 test_gh_token_failure_prevents_launch
 test_missing_identity_allows_launch
 test_identity_outside_git_repository
+test_git_errors_prevent_launch
 test_mount_quotes_odd_project_directory
 test_clone_quotes_odd_state_directory
 test_ssh_mounts_quoted_and_known_hosts_read_only
