@@ -555,7 +555,7 @@ test_image_variants_get_their_apps_hooks() {
   local app dir variant
   for app in claude:.claude codex:.codex opencode:.config/opencode pi:.pi; do
     dir="${app#*:}" app="${app%%:*}"
-    for variant in browsers hardware; do
+    for variant in browsers hardware full; do
       run_sandbox "HOME=$fixture/hook-home" "$app-$variant"
       assert_arg "type=bind,\"src=$fixture/hook-home/$dir\",\"dst=/home/work/$dir\""
     done
