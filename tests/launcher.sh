@@ -551,14 +551,16 @@ test_hooks_call_other_hooks() {
 }
 
 # As published, and built by docker-bake.hcl
-test_browser_images_get_their_apps_hooks() {
-  local app dir
+test_image_variants_get_their_apps_hooks() {
+  local app dir variant
   for app in claude:.claude codex:.codex opencode:.config/opencode pi:.pi; do
     dir="${app#*:}" app="${app%%:*}"
-    run_sandbox "HOME=$fixture/hook-home" "$app-browsers"
-    assert_arg "type=bind,\"src=$fixture/hook-home/$dir\",\"dst=/home/work/$dir\""
+    for variant in browsers hardware; do
+      run_sandbox "HOME=$fixture/hook-home" "$app-$variant"
+      assert_arg "type=bind,\"src=$fixture/hook-home/$dir\",\"dst=/home/work/$dir\""
+    done
   done
-  echo 'PASS: <app>-browsers images get the bundled hook of their app'
+  echo 'PASS: image variants get the bundled hook of their app'
 }
 
 # Rather than the bundled hook in its place, which could mount more
@@ -1032,7 +1034,7 @@ test_user_hooks_run_for_bare_apps
 test_path_hooks_do_not_run
 test_user_hooks_replace_bundled_ones
 test_hooks_call_other_hooks
-test_browser_images_get_their_apps_hooks
+test_image_variants_get_their_apps_hooks
 test_hooks_that_cannot_run_fail_the_launch
 test_relative_config_home_is_ignored
 test_hook_command_prints_a_hooks_arguments

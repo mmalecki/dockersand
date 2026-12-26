@@ -6,6 +6,7 @@
 | `claude`, `codex`, `opencode`, `pi` | An agent each |
 | `bash` | A shell in the environment the agents run in |
 | `agents-browsers`, `<image>-browsers` | The same, with [browsers](#browsers) |
+| `agents-hardware`, `<image>-hardware` | The same, with [CAD and electronics tools](#hardware) |
 
 They're published to `ghcr.io/mmalecki/dockersand/<image>` and rebuilt weekly, for amd64 only. Tag them with their bare
 names, since that's what [hooks](hooks.md) go by. Pull and tag again to update:
@@ -15,7 +16,7 @@ docker pull ghcr.io/mmalecki/dockersand/codex
 docker tag ghcr.io/mmalecki/dockersand/codex codex
 ```
 
-The images do no dependency pinning due to maintenance cost. Supply your own if that's not acceptable to you,
+Most dependencies aren't pinned due to maintenance cost. Supply your own if that's not acceptable to you,
 `dockersand` will work with any Docker image.
 
 ## Building
@@ -60,6 +61,17 @@ and `@mozilla/firefox-mcp` to drive them. Both are preconfigured, but you need t
 
 The browsers keep their own sandboxes, which need user namespaces inside the container. `chrome-devtools-mcp`'s usage
 statistics and CrUX lookups (which send URLs to Google) are turned off.
+
+## Hardware
+
+The `-hardware` images add [text-to-cad](https://github.com/earthtojake/text-to-cad)'s `cad` command, Xvfb for headless
+rendering, KiCad (including `kicad-cli`, symbols and footprints) and ngspice for circuit simulation. `cad` uses a
+uv-managed Python 3.14 and has automatic updates and telemetry turned off.
+
+```sh
+docker buildx bake bash-hardware
+dockersand run bash-hardware -c 'kicad-cli pcb drc board.kicad_pcb'
+```
 
 ## Beads
 

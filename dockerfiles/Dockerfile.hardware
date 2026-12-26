@@ -1,0 +1,28 @@
+ARG BASE=agents
+FROM ${BASE}
+
+USER root
+# Headless rendering for CadQuery and build123d, plus KiCad and circuit simulation.
+RUN apt update -y \
+ && apt install -y --no-install-recommends \
+    libgl1 libgl1-mesa-dri libx11-6 xvfb xauth \
+    libnspr4 libnss3 libatk1.0-0t64 libatk-bridge2.0-0t64 libatspi2.0-0t64 \
+    libxcomposite1 libxdamage1 libxrandr2 libgbm1 libxkbcommon0 \
+    libasound2t64 fontconfig \
+    kicad kicad-symbols kicad-footprints ngspice \
+ && rm -rf /var/lib/apt/lists/*
+
+# text-to-cad's server runs on a uv-managed Python 3.14.
+ENV UV_COMPILE_BYTECODE=1 \
+    UV_LINK_MODE=copy \
+    UV_PYTHON_DOWNLOADS=manual \
+    UV_PYTHON_INSTALL_DIR=/opt/uv/python
+RUN uv python install --no-bin 3.14
+
+USER work:work
+# Install only the cad command, without adding plugins or skills to any agent.
+ARG CAD_VERSION=0.11.21
+ENV CAD_UPDATE_CHECK=0 \
+    CAD_TELEMETRY=0
+RUN uv tool install --no-config --managed-python --python 3.14 "cad==$CAD_VERSION"
+ENV PATH="/home/work/.local/bin:$PATH"
