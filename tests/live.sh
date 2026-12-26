@@ -235,18 +235,10 @@ test_env_switches_set_variables() {
 
 test_hook_env_file() {
   local out
-  cat >"$user_hooks/$image" <<'EOF'
-#!/usr/bin/env bash
-set -eu
-printf '%s\n' 'TOKEN=two words=and equals' 'OVERRIDE=from hook' >>"$DOCKERSAND_ENV_FILE"
-dockersand hook nested
-EOF
-  cat >"$user_hooks/nested" <<'EOF'
-#!/usr/bin/env bash
-set -eu
-echo NESTED=ok >>"$DOCKERSAND_ENV_FILE"
-EOF
-  chmod +x "$user_hooks/$image" "$user_hooks/nested"
+  write_hook "$user_hooks/$image" 'set -eu
+    printf "%s\n" "TOKEN=two words=and equals" "OVERRIDE=from hook" >>"$DOCKERSAND_ENV_FILE"
+    dockersand hook nested'
+  write_hook "$user_hooks/nested" 'echo NESTED=ok >>"$DOCKERSAND_ENV_FILE"'
   out="$(sandbox -e OVERRIDE=cli "$image" sh -c 'printf "%s\n" "$TOKEN" "$NESTED" "$OVERRIDE"')"
   rm "$user_hooks/$image" "$user_hooks/nested"
   [[ "$out" == $'two words=and equals\nok\ncli' ]] || fail 'unexpected variables from the hook environment file'

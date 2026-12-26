@@ -43,13 +43,6 @@ option_values() {
   done
 }
 
-# Writes hook $1, a bash script running $2
-write_hook() {
-  mkdir -p "${1%/*}"
-  printf '#!/usr/bin/env bash\n%s\n' "$2" >"$1"
-  chmod +x "$1"
-}
-
 # The token directory, from the gcloud --mount value in args
 gcloud_token_dir() {
   local arg
@@ -517,8 +510,9 @@ test_hook_env_file() {
   local out
   write_hook "$user_hooks/test" 'set -eu
     printf "%s\n" --label from-hook
+    [[ "$DOCKERSAND_ENV_FILE" == /dev/null || "$(stat -Lc %h "$DOCKERSAND_ENV_FILE")" == 0 ]]
     printf "%s\n" TOKEN=fake-secret >>"$DOCKERSAND_ENV_FILE"'
-  out="$("$launcher" hook test)"
+  out="$(DOCKERSAND_HOOK=other DOCKERSAND_ENV_FILE="$fixture/caller" "$launcher" hook test)"
   [[ "$out" == $'--label\nfrom-hook' ]] || fail 'hook inspection printed more than the arguments'
   run_sandbox "DOCKERSAND_ENV_FILE=$fixture/caller"
   [[ ! -e "$fixture/caller" ]] || fail "hook wrote to the caller's file"
@@ -527,15 +521,10 @@ test_hook_env_file() {
   assert_no_arg_matching '*fake-secret*'
   ! grep -q fake-secret "$fixture/stderr" || fail 'hook secret in launcher diagnostics'
 
-  write_hook "$user_hooks/test" 'set -e
-    echo PARTIAL=1 >>"$DOCKERSAND_ENV_FILE"
-    key="$(exit 1)"
-    echo "TOKEN=$key" >>"$DOCKERSAND_ENV_FILE"'
-  expect_rejected run test
   rm "$user_hooks/test"
   run_sandbox
   assert_no_arg --env-file
-  echo 'PASS: hook secrets stay out of argv and hook output, and a failed lookup stops the launch'
+  echo 'PASS: hook secrets stay out of argv and hook output, and the file is unlinked before use'
 }
 
 # With `dockersand hook <app>`, which is this launcher whatever PATH has
@@ -593,7 +582,9 @@ test_hooks_that_cannot_run_fail_the_launch() {
   write_hook "$user_hooks/claude" 'printf "%s\n" -e USER_HOOK=1'
   chmod -x "$user_hooks/claude"
   expect_rejected "HOME=$fixture/hook-home" run claude
-  write_hook "$user_hooks/claude" 'printf "%s\n" -e USER_HOOK=1; exit 3'
+  write_hook "$user_hooks/claude" 'printf "%s\n" -e USER_HOOK=1
+    echo PARTIAL=1 >>"$DOCKERSAND_ENV_FILE"
+    exit 3'
   expect_rejected "HOME=$fixture/hook-home" run claude
   # Also one that another hook calls
   expect_rejected "HOME=$fixture/hook-home" run claude-browsers

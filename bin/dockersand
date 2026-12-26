@@ -397,8 +397,13 @@ hook_command() {
     [[ ! -t 0 || ! -t 1 ]] || tty=1
   fi
   [[ "${DOCKERSAND_HOOK:-}" != "$1" ]] || from=bundled
-  # Only nested hooks have a sandbox to pass variables to.
-  if [[ -z "${DOCKERSAND_HOOK:-}" ]]; then export DOCKERSAND_ENV_FILE=/dev/null; fi
+  # Only nested hooks write to the inherited, unlinked file. Never append
+  # secrets to a pathname supplied by the caller of `dockersand hook`.
+  if [[ -z "${DOCKERSAND_HOOK:-}" || ! "${DOCKERSAND_ENV_FILE:-}" =~ ^/proc/self/fd/[0-9]+$ ]]; then
+    export DOCKERSAND_ENV_FILE=/dev/null
+  elif [[ ! -f "$DOCKERSAND_ENV_FILE" || "$(stat -Lc %h "$DOCKERSAND_ENV_FILE")" != 0 ]]; then
+    die 'invalid hook environment file descriptor'
+  fi
   print_hook "$1" "$tty" "$from"
 }
 
@@ -782,7 +787,7 @@ run_app() {
 
   isolation_args
   run_hook
-  # Don't pass the hook's file to host tools or the token refresher.
+  # Keep the hook's file out of external commands like gh and gcloud.
   {
     if opted_in DOCKERSAND_SSH; then forward_ssh; fi
     if opted_in DOCKERSAND_GCLOUD; then forward_gcloud; fi
