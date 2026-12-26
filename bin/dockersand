@@ -371,10 +371,15 @@ print_hook() {
 }
 
 run_hook() {
-  local out tty=0
+  local out tty=0 file
   local -a hook_args
   [[ ! -t 0 || ! -t 1 ]] || tty=1
-  out="$(print_hook "$app" "$tty")"
+  # Unlink before the hook writes any secrets. The hook and Docker can
+  # still open the file through the descriptor they inherit from run_app.
+  file="$(mktemp)"
+  exec {env_fd}<"$file"
+  rm -- "$file"
+  out="$(DOCKERSAND_ENV_FILE=/proc/self/fd/$env_fd print_hook "$app" "$tty")"
   if [[ -n "$out" ]]; then
     mapfile -t hook_args <<<"$out"
     sandbox_args+=("${hook_args[@]}")
@@ -392,6 +397,8 @@ hook_command() {
     [[ ! -t 0 || ! -t 1 ]] || tty=1
   fi
   [[ "${DOCKERSAND_HOOK:-}" != "$1" ]] || from=bundled
+  # Only nested hooks have a sandbox to pass variables to.
+  if [[ -z "${DOCKERSAND_HOOK:-}" ]]; then export DOCKERSAND_ENV_FILE=/dev/null; fi
   print_hook "$1" "$tty" "$from"
 }
 
@@ -675,7 +682,7 @@ need_value() {
 
 # Launches the sandbox: everything after the app passes through to the image
 run_app() {
-  local work_dir default_strategy=mount
+  local work_dir default_strategy=mount env_fd
   # docker run arguments given on the command line, -p specs and nameservers
   local -a user_args=() ports=() servers=()
 
@@ -775,12 +782,20 @@ run_app() {
 
   isolation_args
   run_hook
-  if opted_in DOCKERSAND_SSH; then forward_ssh; fi
-  if opted_in DOCKERSAND_GCLOUD; then forward_gcloud; fi
-  if opted_in DOCKERSAND_GH; then forward_gh; fi
-  if opted_in DOCKERSAND_DBUS; then forward_dbus; fi
-  forward_git_identity
-  network_args
+  # Don't pass the hook's file to host tools or the token refresher.
+  {
+    if opted_in DOCKERSAND_SSH; then forward_ssh; fi
+    if opted_in DOCKERSAND_GCLOUD; then forward_gcloud; fi
+    if opted_in DOCKERSAND_GH; then forward_gh; fi
+    if opted_in DOCKERSAND_DBUS; then forward_dbus; fi
+    forward_git_identity
+    network_args
+  } {env_fd}<&-
+  if [[ -s /proc/self/fd/$env_fd ]]; then
+    sandbox_args+=(--env-file "/proc/self/fd/$env_fd")
+  else
+    exec {env_fd}<&-
+  fi
   # Last, so that -e overrides the variables set above. Docker reads a bare
   # name's value from its own environment, which keeps it out of the argv.
   sandbox_args+=("${user_args[@]}")

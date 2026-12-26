@@ -513,6 +513,31 @@ test_user_hooks_replace_bundled_ones() {
   echo 'PASS: a user hook replaces the bundled hook of the same name'
 }
 
+test_hook_env_file() {
+  local out
+  write_hook "$user_hooks/test" 'set -eu
+    printf "%s\n" --label from-hook
+    printf "%s\n" TOKEN=fake-secret >>"$DOCKERSAND_ENV_FILE"'
+  out="$("$launcher" hook test)"
+  [[ "$out" == $'--label\nfrom-hook' ]] || fail 'hook inspection printed more than the arguments'
+  run_sandbox "DOCKERSAND_ENV_FILE=$fixture/caller"
+  [[ ! -e "$fixture/caller" ]] || fail "hook wrote to the caller's file"
+  assert_arg from-hook
+  assert_arg --env-file
+  assert_no_arg_matching '*fake-secret*'
+  ! grep -q fake-secret "$fixture/stderr" || fail 'hook secret in launcher diagnostics'
+
+  write_hook "$user_hooks/test" 'set -e
+    echo PARTIAL=1 >>"$DOCKERSAND_ENV_FILE"
+    key="$(exit 1)"
+    echo "TOKEN=$key" >>"$DOCKERSAND_ENV_FILE"'
+  expect_rejected run test
+  rm "$user_hooks/test"
+  run_sandbox
+  assert_no_arg --env-file
+  echo 'PASS: hook secrets stay out of argv and hook output, and a failed lookup stops the launch'
+}
+
 # With `dockersand hook <app>`, which is this launcher whatever PATH has
 test_hooks_call_other_hooks() {
   local name
@@ -1033,6 +1058,7 @@ test_tagged_and_registry_path_images_get_no_hook
 test_user_hooks_run_for_bare_apps
 test_path_hooks_do_not_run
 test_user_hooks_replace_bundled_ones
+test_hook_env_file
 test_hooks_call_other_hooks
 test_image_variants_get_their_apps_hooks
 test_hooks_that_cannot_run_fail_the_launch
