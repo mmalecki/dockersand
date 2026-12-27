@@ -288,15 +288,21 @@ resolve_copies() {
 # nothing swaps them in between.
 copy_files() {
   local src rel dir
+  # Check every destination before replacing any saved file.
   for src in "${copies[@]}"; do
     rel="${src#"$rp_repo"}"
     dir="$1${rel%/*}"
     if [[ "$(realpath -m -- "$dir")" != "$dir" ]]; then
       die "refusing to copy ${rel#/}: a link in the clone leads elsewhere"
     fi
+    if [[ ! -L "$1$rel" && -d "$1$rel" ]]; then
+      die "refusing to copy ${rel#/}: destination is a directory"
+    fi
     mkdir -p -- "$dir"
+  done
+  for src in "${copies[@]}"; do
     # -T: onto a link to a directory, cp would copy into the directory
-    cp -T --remove-destination -- "$src" "$dir/${rel##*/}"
+    cp -T --remove-destination -- "$src" "$1${src#"$rp_repo"}"
   done
 }
 

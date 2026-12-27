@@ -208,9 +208,15 @@ test_cp_follows_no_links_in_the_clone() {
   run_sandbox DOCKERSAND_GIT_STRATEGY=clone --session copies --cp .env test env
   assert_copied .env changed
 
+  echo saved >"$clone/.env"
+  rm "$clone/tracked/.env"
+  mkdir "$clone/tracked/.env"
+  expect_rejected DOCKERSAND_GIT_STRATEGY=clone run --session copies --cp .env --cp tracked/.env test env
+  assert_copied .env saved
   rm -r "$clone/tracked"
   ln -s "$fixture/victim" "$clone/tracked"
-  expect_rejected DOCKERSAND_GIT_STRATEGY=clone run --session copies --cp tracked/.env test env
+  expect_rejected DOCKERSAND_GIT_STRATEGY=clone run --session copies --cp .env --cp tracked/.env test env
+  assert_copied .env saved
   grep -Fq 'refusing to copy tracked/.env' "$fixture/stderr" || fail 'missing diagnostic for a linked directory'
   # A directory to make, under a link
   rm -r "$clone/untracked"
