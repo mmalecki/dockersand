@@ -78,12 +78,10 @@ for remote in origin fallback alias rewritten mirrors; do
   echo "PASS: $remote preserves all effective fetch and push URLs without host gitconfig"
 done
 
-for remote in alias pinned; do
-  git -C "$repo" remote set-url "$remote" https://example.test/fork.git
-  clone_git remote set-url "$remote" https://example.test/fork.git
-  [[ "$(git -C "$repo" remote get-url --push --all "$remote")" == \
-     "$(clone_git remote get-url --push --all "$remote")" ]] || fail "wrong push URLs after changing $remote"
-done
+clone_git remote set-url alias https://example.test/fork.git
+clone_git remote set-url pinned https://example.test/fork.git
+[[ "$(clone_git remote get-url --push --all alias)" == https://example.test/fork.git ]] || fail 'implicit push URL stayed put'
+[[ "$(clone_git remote get-url --push --all pinned)" == https://example.test/original.git ]] || fail 'explicit push URL changed'
 echo 'PASS: only implicit push URLs follow a changed fetch URL'
 
 clone_git push -q mirrors HEAD:refs/heads/probe
