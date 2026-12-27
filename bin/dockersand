@@ -205,7 +205,7 @@ resolve_repo() {
 
 # Clones the checkout to $1, moving it into place only once it's complete
 make_clone() {
-  local clone="$1" branch remote urls url
+  local clone="$1" git_dir branch remote urls url
   local -a fetch_urls push_urls
   # Outside the session's repos, so an interrupted clone doesn't show up in the
   # sandbox. Global, as the EXIT trap doesn't see locals when set -e exits.
@@ -215,14 +215,18 @@ make_clone() {
   # namespaces. HEAD can be detached in a linked worktree, so fetch it
   # explicitly from this worktree's own Git directory.
   git init -q --object-format="$(git rev-parse --show-object-format)" "$clone_tmp"
-  git -C "$clone_tmp" fetch -q --update-head-ok --update-shallow --tags "$(git rev-parse --absolute-git-dir)" \
+  git_dir="$(git rev-parse --absolute-git-dir)"
+  git -C "$clone_tmp" fetch -q --update-head-ok --update-shallow --tags "$git_dir" \
     HEAD 'refs/heads/*:refs/heads/*' 'refs/remotes/*:refs/remotes/*'
+  # Smudge filters can ask Git where the clone came from during checkout.
+  git -C "$clone_tmp" config --local remote.origin.url "$git_dir"
   if branch="$(git symbolic-ref -q HEAD)"; then
     git -C "$clone_tmp" symbolic-ref HEAD "$branch"
     git -C "$clone_tmp" reset -q --hard HEAD
   else
     git -C "$clone_tmp" checkout -q -f --detach FETCH_HEAD
   fi
+  git -C "$clone_tmp" config --local --unset remote.origin.url
   # Resolve host URL rewrites now: the sandbox does not receive the host
   # gitconfig, and push URLs can differ from fetch URLs.
   while read -r remote; do

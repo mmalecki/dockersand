@@ -39,11 +39,21 @@ echo work >"$repo/work"
 git -C "$repo" add work
 git -C "$repo" -c user.name=Fixture -c user.email=fixture@example.test commit -qm feature
 
+# Required checkout filters can consult the source of the clone.
+echo 'work filter=source' >"$fixture/attributes"
+git config --global core.attributesFile "$fixture/attributes"
+git config --global filter.source.required true
+git config --global filter.source.clean cat
+git config --global filter.source.smudge 'git remote get-url origin && cat'
 run_sandbox DOCKERSAND_GIT_STRATEGY=clone DOCKERSAND_SESSION=remotes test
+git config --global --unset core.attributesFile
 checkout="$(checkout_name "$repo")"
 clone="$XDG_STATE_HOME/dockersand/sessions/$checkout/remotes/repos/repo"
 # This clone is a test fixture, not an agent-controlled saved session.
 clone_git() { GIT_CONFIG_GLOBAL=/dev/null git -C "$clone" "$@"; }
+
+[[ "$(head -1 "$clone/work")" == "$(git -C "$repo" rev-parse --absolute-git-dir)" ]] || fail 'wrong origin during checkout'
+echo 'PASS: required smudge filters see the local origin during checkout'
 
 [[ "$(clone_git symbolic-ref HEAD)" == refs/heads/feature ]] || fail 'clone is not on feature'
 for ref in refs/heads/main refs/heads/feature refs/remotes/origin/main refs/tags/feature; do
