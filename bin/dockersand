@@ -150,7 +150,7 @@ bind_mount() {
 # path rp_repo; subdir, PWD relative to it; and in_repo, whether it's a git
 # repository.
 resolve_repo() {
-  local rp_pwd rp_home gd_pwd gd_repo
+  local rp_pwd rp_home gd_pwd gd_repo dir
   rp_pwd="$(realpath "$PWD")"
   subdir=""
   in_repo=0
@@ -175,6 +175,17 @@ resolve_repo() {
       die "refusing to mount $repo (PWD not under toplevel)"
     fi
   else
+    # Git may not recognize a broken checkout. Don't mount it by default.
+    if [[ -z "${DOCKERSAND_GIT_STRATEGY:-}" ]]; then
+      dir="$rp_pwd"
+      while :; do
+        if [[ -e "$dir/.git" || -L "$dir/.git" ]]; then
+          die "found $dir/.git but Git couldn't find the repository root. Fix it or use --git-strategy mount"
+        fi
+        [[ -n "$dir" ]] || break  # Just checked /.git
+        dir="${dir%/*}"
+      done
+    fi
     repo="$rp_pwd"
     rp_repo="$rp_pwd"
   fi
