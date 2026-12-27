@@ -205,8 +205,8 @@ resolve_repo() {
 
 # Clones the checkout to $1, moving it into place only once it's complete
 make_clone() {
-  local clone="$1" git_dir branch remote urls url ref target
-  local -a fetch_urls push_urls
+  local clone="$1" git_dir branch remote fetch push url ref target
+  local -a fetch_urls
   # Outside the session's repos, so an interrupted clone doesn't show up in the
   # sandbox. Global, as the EXIT trap doesn't see locals when set -e exits.
   clone_tmp="$(mktemp -d "$state/clone.tmp.XXXXXX")"
@@ -236,17 +236,23 @@ make_clone() {
   # Resolve host URL rewrites now: the sandbox does not receive the host
   # gitconfig, and push URLs can differ from fetch URLs.
   while read -r remote; do
-    urls="$(git remote get-url --all "$remote")"
-    mapfile -t fetch_urls <<<"$urls"
-    urls="$(git remote get-url --push --all "$remote")"
-    mapfile -t push_urls <<<"$urls"
+    fetch="$(git remote get-url --all "$remote")"
+    push="$(git remote get-url --push --all "$remote")"
+    mapfile -t fetch_urls <<<"$fetch"
     git -C "$clone_tmp" remote add "$remote" "${fetch_urls[0]}"
     for url in "${fetch_urls[@]:1}"; do
       git -C "$clone_tmp" config --local --add "remote.$remote.url" "$url"
     done
-    for url in "${push_urls[@]}"; do
+    # Leave implicit push URLs implicit so they follow git remote set-url.
+    if [[ "$push" == "$fetch" ]]; then
+      git config --get "remote.$remote.pushurl" >/dev/null || {
+        [[ $? == 1 ]] || die "could not read push URL for $remote"
+        continue
+      }
+    fi
+    while IFS= read -r url; do
       git -C "$clone_tmp" config --local --add "remote.$remote.pushurl" "$url"
-    done
+    done <<<"$push"
   done < <(git remote)
   mv -T "$clone_tmp" "$clone"
   clone_tmp=""
