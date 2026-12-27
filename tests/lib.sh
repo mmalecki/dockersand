@@ -50,6 +50,13 @@ checkout_name() {
   printf '%s-%s' "${1##*/}" "$(printf %s "$(realpath "$1")" | sha256sum | cut -c1-8)"
 }
 
+# Writes hook $1, a bash script running $2
+write_hook() {
+  mkdir -p "${1%/*}"
+  printf '#!/usr/bin/env bash\n%s\n' "$2" >"$1"
+  chmod +x "$1"
+}
+
 # A docker that captures the docker run argv, so no daemon is needed
 install_fake_docker() {
   cat >"$fixture/bin/docker" <<'EOF'

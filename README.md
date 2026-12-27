@@ -108,6 +108,7 @@ Sessions are kept until you delete their directories from `~/.local/state/docker
 
 A hook is an executable that prints extra `docker run` arguments for an app. That's how the agent images get their
 configuration directories. Put your own in `~/.config/dockersand/hooks/<app>`, see [Hooks](docs/hooks.md).
+Hooks can also [pass secrets](docs/hooks.md#passing-secrets) without putting them on Docker's command line.
 
 ## Installation
 

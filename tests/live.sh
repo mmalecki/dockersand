@@ -233,6 +233,18 @@ test_env_switches_set_variables() {
   echo "PASS: -e sets variables, forwards bare names from the host, and overrides the launcher's"
 }
 
+test_hook_env_file() {
+  local out
+  write_hook "$user_hooks/$image" 'set -eu
+    printf "%s\n" "TOKEN=two words=and equals" "OVERRIDE=from hook" >>"$DOCKERSAND_ENV_FILE"
+    dockersand hook nested'
+  write_hook "$user_hooks/nested" 'echo NESTED=ok >>"$DOCKERSAND_ENV_FILE"'
+  out="$(sandbox -e OVERRIDE=cli "$image" sh -c 'printf "%s\n" "$TOKEN" "$NESTED" "$OVERRIDE"')"
+  rm "$user_hooks/$image" "$user_hooks/nested"
+  [[ "$out" == $'two words=and equals\nok\ncli' ]] || fail 'unexpected variables from the hook environment file'
+  echo 'PASS: hooks share an environment file and -e overrides it'
+}
+
 # Docker splits -v on ':' and parses --mount as CSV
 test_odd_project_paths_are_mounted() {
   local weird='we:ird,na"me' out
@@ -273,6 +285,7 @@ if [[ "${1:-}" == --egress ]]; then test_egress; fi
 test_dns_switch_sets_nameservers
 test_ssh_agent_and_known_hosts
 test_env_switches_set_variables
+test_hook_env_file
 test_odd_project_paths_are_mounted
 test_dbus_forwarding
 test_nested_docker
