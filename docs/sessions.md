@@ -5,7 +5,8 @@ In a Git repository, the sandbox works in a clone of its own, so it can't touch 
 new one).
 
 The clone starts on your current branch, with your branches, tags and remotes. It doesn't have uncommitted changes,
-stashes or untracked files. A session can only run in one sandbox at a time.
+stashes or untracked files. If a session is starting or running, another launch of the same name in the
+same checkout fails. Other sessions can run at the same time.
 
 The session name selects the files, not the launch options. The printed resume command repeats `-i`, `-t` and
 `--egress` when in use. Pass any other options you need again.

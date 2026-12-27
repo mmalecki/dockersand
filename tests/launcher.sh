@@ -394,6 +394,36 @@ test_egress_switch_needs_running_proxy() {
   echo 'PASS: --egress matches the environment opt-in and requires a running proxy'
 }
 
+test_concurrent_session_launches() {
+  local dir="$XDG_STATE_HOME/dockersand/sessions/$checkout_name/shared" pid
+  write_hook "$user_hooks/hold" '
+    touch "$FAKE_DOCKER_ARGS_FILE.ready"
+    while [[ -e "$FAKE_DOCKER_ARGS_FILE.ready" ]]; do sleep 0.1; done
+    exit 1'
+  (cd "$repo" && "$launcher" run --session shared hold) 2>"$fixture/first" &
+  pid=$!
+  wait_for test -e "$FAKE_DOCKER_ARGS_FILE.ready" || fail 'first launch never reached its hook'
+  expect_rejected DOCKERSAND_GIT_STRATEGY=clone run --session shared test
+  grep -Fq 'session shared is already running' "$fixture/stderr" || fail 'missing contention diagnostic'
+  run_sandbox DOCKERSAND_GIT_STRATEGY=clone --session independent test
+  rm "$FAKE_DOCKER_ARGS_FILE.ready"
+  if wait "$pid"; then fail 'failing hook succeeded'; fi
+  [[ ! -e "$dir" ]] || fail 'failed launch left its session behind'
+
+  rm -f "$FAKE_DOCKER_ARGS_FILE"
+  touch "$fixture/hold"
+  (cd "$repo" && FAKE_DOCKER_HOLD="$fixture/hold" "$launcher" run --session shared --gcloud test) 2>"$fixture/second" &
+  pid=$!
+  wait_for test -s "$FAKE_DOCKER_ARGS_FILE" || fail 'retry never reached Docker'
+  touch "$dir/repos/repo/work" "$dir/tmp/scratch"
+  expect_rejected DOCKERSAND_GIT_STRATEGY=clone run --session shared test
+  rm "$fixture/hold"
+  wait "$pid"
+  run_sandbox DOCKERSAND_GIT_STRATEGY=clone --session shared test
+  [[ -f "$dir/repos/repo/work" && -f "$dir/tmp/scratch" ]] || fail 'lost clone or scratch files'
+  echo 'PASS: only one launch per session through setup, cleanup and docker run'
+}
+
 test_failed_launch_removes_only_its_new_session() {
   local sessions="$XDG_STATE_HOME/dockersand/sessions"
   expect_rejected DOCKERSAND_GIT_STRATEGY=clone DOCKERSAND_SESSION=failed run --egress test
@@ -1073,6 +1103,7 @@ test_dns_switch_overrides_environment
 test_invalid_nameservers_rejected
 test_egress_switch_needs_running_proxy
 test_failed_launch_removes_only_its_new_session
+test_concurrent_session_launches
 test_opt_in_values
 test_run_passes_subcommand_names_through
 test_bare_apps_and_unknown_subcommands_print_usage
