@@ -21,6 +21,7 @@ start_bus() {
     kill -0 "$pid" 2>/dev/null || { cat "$fixture/daemon.log" >&2; fail 'D-Bus daemon exited'; }
     sleep 0.05
   done
+  cat "$fixture/daemon.log" >&2
   fail 'D-Bus daemon did not create its socket'
 }
 
