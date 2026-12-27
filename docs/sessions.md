@@ -4,8 +4,14 @@ In a Git repository, the sandbox works in a clone of its own, so it can't touch 
 `dockersand run` starts a new session with a new clone, unless you pass `--session <name>` to resume one (or to name a
 new one).
 
-The clone starts on your current branch, with your branches, tags and remotes. It doesn't have uncommitted changes,
-stashes or untracked files. A session can only run in one sandbox at a time.
+The clone starts at your current HEAD, with your local branches, remote-tracking branches, tags and remotes.
+It doesn't have uncommitted changes, stashes or untracked files. Resuming a session doesn't update its branches.
+
+If a session is starting or running, another launch of the same name in the same checkout fails. Other sessions can
+run at the same time.
+
+The session name selects the files, not the launch options. The printed resume command repeats `-i`, `-t` and
+`--egress` when in use. Pass any other options you need again.
 
 ## Getting work out
 

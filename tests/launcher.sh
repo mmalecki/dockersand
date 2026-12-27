@@ -131,6 +131,7 @@ test_clone_holds_only_committed_history() {
   (repo="$fixture/detached"; run_sandbox DOCKERSAND_GIT_STRATEGY=clone DOCKERSAND_SESSION=detached)
   clone="$(echo "$XDG_STATE_HOME"/dockersand/sessions/detached-*/detached/repos/detached)"
   [[ "$(git -C "$clone" rev-parse HEAD)" == "$detached" ]] || fail 'clone is not at the detached HEAD'
+  if git -C "$clone" symbolic-ref -q HEAD; then fail 'clone is not detached'; fi
   git -C "$repo" worktree remove --force "$fixture/detached"
   echo 'PASS: clones hold committed history only, including a detached worktree HEAD'
 }
@@ -254,13 +255,16 @@ test_session_switch_resumes_clone() {
 # Without -i, a shell resumed with the hint would get no input
 test_resume_hint_repeats_stdin_and_tty() {
   local spec argv
-  for spec in ':' '-i:-i ' '-t -i:-it ' '--tty:-t ' '-ti:-it '; do
+  for spec in ':' '-i:-i ' '-t -i:-it ' '--tty:-t ' '-ti:-it ' '--egress -it -e TOKEN=secret:-it --egress '; do
     read -ra argv <<<"${spec%%:*}"
-    run_sandbox DOCKERSAND_GIT_STRATEGY=clone DOCKERSAND_SESSION=hint "${argv[@]}" test env
+    run_sandbox DOCKERSAND_GIT_STRATEGY=clone DOCKERSAND_SESSION=hint FAKE_EGRESS_PROXY=1 "${argv[@]}" test env
     grep -Fqx "session hint, resume with: dockersand run --session hint ${spec#*:}test" "$fixture/stderr" ||
       fail "wrong resume hint for '${spec%%:*}': $(head -1 "$fixture/stderr")"
   done
-  echo 'PASS: the resume hint repeats -i and -t'
+  run_sandbox DOCKERSAND_GIT_STRATEGY=clone FAKE_EGRESS_PROXY=1 DOCKERSAND_EGRESS=true --session hint test
+  grep -Fqx 'session hint, resume with: dockersand run --session hint --egress test' "$fixture/stderr" ||
+    fail 'wrong resume hint for DOCKERSAND_EGRESS=true'
+  echo 'PASS: the resume hint repeats -i, -t and --egress'
 }
 
 test_invalid_sessions_rejected() {
@@ -386,6 +390,36 @@ test_egress_switch_needs_running_proxy() {
   expect_same_launch DOCKERSAND_EGRESS=0 FAKE_EGRESS_PROXY=1 --egress test env
   expect_rejected run --egress test
   echo 'PASS: --egress matches the environment opt-in and requires a running proxy'
+}
+
+test_concurrent_session_launches() {
+  local dir="$XDG_STATE_HOME/dockersand/sessions/$checkout_name/shared" pid
+  write_hook "$user_hooks/hold" '
+    touch "$FAKE_DOCKER_ARGS_FILE.ready"
+    while [[ -e "$FAKE_DOCKER_ARGS_FILE.ready" ]]; do sleep 0.1; done
+    exit 1'
+  (cd "$repo" && "$launcher" run --session shared hold) 2>"$fixture/first" &
+  pid=$!
+  wait_for test -e "$FAKE_DOCKER_ARGS_FILE.ready" || fail 'first launch never reached its hook'
+  expect_rejected DOCKERSAND_GIT_STRATEGY=clone run --session shared test
+  grep -Fq 'session shared is already running' "$fixture/stderr" || fail 'missing contention diagnostic'
+  run_sandbox DOCKERSAND_GIT_STRATEGY=clone --session independent test
+  rm "$FAKE_DOCKER_ARGS_FILE.ready"
+  if wait "$pid"; then fail 'failing hook succeeded'; fi
+  [[ ! -e "$dir" ]] || fail 'failed launch left its session behind'
+
+  rm -f "$FAKE_DOCKER_ARGS_FILE"
+  touch "$fixture/hold"
+  (cd "$repo" && FAKE_DOCKER_HOLD="$fixture/hold" "$launcher" run --session shared --gcloud test) 2>"$fixture/second" &
+  pid=$!
+  wait_for test -s "$FAKE_DOCKER_ARGS_FILE" || fail 'retry never reached Docker'
+  touch "$dir/repos/repo/work" "$dir/tmp/scratch"
+  expect_rejected DOCKERSAND_GIT_STRATEGY=clone run --session shared test
+  rm "$fixture/hold"
+  wait "$pid"
+  run_sandbox DOCKERSAND_GIT_STRATEGY=clone --session shared test
+  [[ -f "$dir/repos/repo/work" && -f "$dir/tmp/scratch" ]] || fail 'lost clone or scratch files'
+  echo 'PASS: only one launch per session through setup, cleanup and docker run'
 }
 
 test_failed_launch_removes_only_its_new_session() {
@@ -1067,6 +1101,7 @@ test_dns_switch_overrides_environment
 test_invalid_nameservers_rejected
 test_egress_switch_needs_running_proxy
 test_failed_launch_removes_only_its_new_session
+test_concurrent_session_launches
 test_opt_in_values
 test_run_passes_subcommand_names_through
 test_bare_apps_and_unknown_subcommands_print_usage
