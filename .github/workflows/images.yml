@@ -20,15 +20,18 @@ concurrency:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     permissions:
       contents: read
       packages: write
     env:
-      # Pull requests only build. So do runs from other branches, which would
-      # replace the published images with theirs.
-      PUBLISH: ${{ github.ref == 'refs/heads/latest' }}
+      # Only amd64 jobs on latest publish; all other jobs just build.
+      PUBLISH: ${{ matrix.runner == 'ubuntu-latest' && github.ref == 'refs/heads/latest' }}
       # For both bake steps, so that publishing takes what was checked
       REGISTRY: ghcr.io/${{ github.repository }}
       SOURCE: ${{ github.server_url }}/${{ github.repository }}
