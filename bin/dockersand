@@ -380,7 +380,7 @@ prepare_clone() {
 # of the hook's other commands run. DOCKERSAND_HOOK names the app, for
 # hook_command.
 print_hook() {
-  local app="$1" tty="$2" hook path="$PATH"
+  local app="$1" tty="$2" hook dir path="$PATH"
   local config="${XDG_CONFIG_HOME:-$HOME/.config}"
   local -a hooks=("$config/dockersand/hooks/$app" "${self%/*/*}/libexec/dockersand/hooks/$app")
   # Only for names without a tag or a /: with a /, the hook's name would be a
@@ -389,7 +389,15 @@ print_hook() {
   # From the hook for the same app, the bundled one: see hook_command
   [[ "${3:-}" != bundled ]] || hooks=("${hooks[1]}")
   for hook in "${hooks[@]}"; do
-    [[ -e "$hook" || -L "$hook" ]] || continue
+    if [[ ! -e "$hook" && ! -L "$hook" ]]; then
+      # An inaccessible directory or broken link can hide a user hook.
+      dir="${hook%/*}"
+      while [[ "$dir" == */* && ! -e "$dir" && ! -L "$dir" ]]; do
+        dir="${dir%/*}"
+      done
+      [[ -z "$dir" || ( -d "$dir" && -x "$dir" ) ]] || die "cannot search for hooks under $dir"
+      continue
+    fi
     [[ -f "$hook" && -x "$hook" ]] || die "not an executable hook: $hook"
     [[ "$(command -v dockersand)" -ef "$self" ]] || path="${self%/*}:$PATH"
     PATH="$path" DOCKERSAND_HOOK="$app" DOCKERSAND_TTY="$tty" "$hook"

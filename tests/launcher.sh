@@ -647,6 +647,9 @@ test_hooks_that_cannot_run_fail_the_launch() {
   mkdir "$user_hooks/claude"
   expect_rejected "HOME=$fixture/hook-home" run claude
   rmdir "$user_hooks/claude"
+  mkdir -p "$fixture/broken/dockersand"
+  ln -s "$fixture/missing" "$fixture/broken/dockersand/hooks"
+  expect_rejected "HOME=$fixture/hook-home" "XDG_CONFIG_HOME=$fixture/broken" run claude
   echo 'PASS: an unusable or failing user hook stops the launch instead of running the bundled hook'
 }
 
