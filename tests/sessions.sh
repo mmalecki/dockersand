@@ -21,9 +21,6 @@ case "$1 $2" in
     ;;
   'container inspect')
     [[ "$3" == --format ]] || exit 1
-    # Check that the launcher requests the resolved command, with escaping.
-    [[ "$4" == *'.State.Status'* && "$4" == *'printf "%q" .Path'* &&
-       "$4" == *'range .Args'* && "$4" == *'printf "%q" .'* ]] || exit 1
     if [[ -e "$MOCK_DOCKER_ROOT/disappear" ]]; then
       : >"$MOCK_DOCKER_ROOT/names"
       exit 1

@@ -26,6 +26,7 @@ echo gho_fake
 EOF
 chmod +x "$fixture/bin/gcloud" "$fixture/bin/gh"
 make_repo "$repo"
+checkout_name="$(checkout_name "$repo")"
 
 assert_identity() {
   assert_arg "GIT_AUTHOR_NAME=$1"
@@ -87,24 +88,39 @@ test_repository_identity_overrides_global() {
   echo 'PASS: repository config overrides global identity'
 }
 
-# Sets checkout_name and session_dir for the session tests that follow
-test_clone_uses_host_checkout_identity() {
+test_clone_session() {
+  local session_dir="$XDG_STATE_HOME/dockersand/sessions/$checkout_name/identity"
   run_sandbox DOCKERSAND_GIT_STRATEGY=clone DOCKERSAND_SESSION=identity
   assert_identity 'Local Name' local@example.test
   assert_arg io.dockersand.session=identity
-  checkout_name="$(checkout_name "$repo")"
-  session_dir="$XDG_STATE_HOME/dockersand/sessions/$checkout_name/identity"
   assert_arg "io.dockersand.directory=$session_dir"
   echo 'PASS: clone strategy uses the host checkout identity'
-}
 
-test_clone_session_keeps_repos_and_tmp_together() {
   assert_arg "type=bind,\"src=$session_dir/repos\",\"dst=/home/work/repos\""
   assert_arg "type=bind,\"src=$session_dir/tmp\",\"dst=/tmp\""
   [[ -d "$session_dir/repos/$(basename "$repo")/.git" ]] || fail 'clone is not under the session repos directory'
   [[ "$(stat -c %a "$session_dir")" == 700 ]] || fail 'session directory is not private'
   [[ "$(stat -c %a "$session_dir/tmp")" == 1777 ]] || fail 'session tmp is not 1777'
   echo 'PASS: clone sessions keep repos and /tmp under one private session directory'
+
+  cp "$FAKE_DOCKER_ARGS_FILE" "$fixture/persistent-tmp-args"
+  touch "$session_dir/tmp/scratch"
+  run_sandbox DOCKERSAND_GIT_STRATEGY=clone DOCKERSAND_SESSION=identity DOCKERSAND_EPHEMERAL_TMP=1
+  assert_no_arg "type=bind,\"src=$session_dir/tmp\",\"dst=/tmp\""
+  assert_arg "type=bind,\"src=$session_dir/repos\",\"dst=/home/work/repos\""
+  # Empty selects the default strategy
+  expect_same_launch DOCKERSAND_GIT_STRATEGY= DOCKERSAND_EPHEMERAL_TMP=0 --session identity --ephemeral-tmp test env
+  [[ -e "$session_dir/tmp/scratch" ]] || fail 'an ephemeral run removed the saved /tmp'
+  run_sandbox
+  assert_no_arg_matching '*"dst=/tmp"*'
+  run_sandbox DOCKERSAND_GIT_STRATEGY=clone DOCKERSAND_SESSION=identity DOCKERSAND_EPHEMERAL_TMP=0
+  cmp -s "$fixture/persistent-tmp-args" "$FAKE_DOCKER_ARGS_FILE" || fail 'resuming changed the session /tmp mount'
+  echo 'PASS: --ephemeral-tmp opts out of the session /tmp, which mount mode never has'
+
+  expect_same_launch DOCKERSAND_SESSION=ignored --session identity --git-strategy clone -- test env
+  expect_rejected DOCKERSAND_GIT_STRATEGY=clone DOCKERSAND_SESSION=identity run --egress test
+  [[ -d "$session_dir/repos/$(basename "$repo")/.git" ]] || fail 'failed launch removed a session it resumed'
+  echo 'PASS: --session overrides the environment and resumes the same clone'
 }
 
 # A local clone would copy the whole object store
@@ -148,9 +164,8 @@ assert_copied() {
   [[ -f "$clone/$1" && ! -L "$clone/$1" && "$(<"$clone/$1")" == "$2" ]] || fail "$1 not copied into the clone"
 }
 
-# Sets clone, the copies session's, for the next test
-test_cp_copies_files_to_their_paths_in_the_clone() {
-  local work_dir
+test_copy_files_into_clone() {
+  local work_dir clone
   mkdir -p "$repo/tracked" "$repo/untracked/deeper"
   touch "$repo/tracked/committed"
   git -C "$repo" add tracked/committed
@@ -181,9 +196,7 @@ test_cp_copies_files_to_their_paths_in_the_clone() {
   assert_copied untracked/deeper/.env deeper
   assert_arg "$work_dir/"
   echo 'PASS: --cp copies files to their paths in the clone, from the current directory, on every launch'
-}
 
-test_failed_resume_preserves_copies() {
   local -a resume=(DOCKERSAND_GIT_STRATEGY=clone run --session copies --cp .env)
   echo saved >"$clone/.env"
   expect_rejected "${resume[@]}" --egress test
@@ -196,10 +209,8 @@ test_failed_resume_preserves_copies() {
   expect_rejected "FAKE_DOCKER_NAMES=dockersand-$checkout_name-copies" "${resume[@]}" test
   assert_copied .env saved
   echo 'PASS: failed launch checks leave files in a resumed session alone'
-}
 
-# Links the sandbox could leave in the clone, leading to $fixture/victim
-test_cp_follows_no_links_in_the_clone() {
+  # Links the sandbox could leave in the clone, leading to $fixture/victim
   mkdir "$fixture/victim"
   ln -sfn "$fixture/victim/.env" "$clone/.env"
   run_sandbox DOCKERSAND_GIT_STRATEGY=clone --session copies --cp .env test env
@@ -249,28 +260,6 @@ test_cp_does_nothing_in_mount_mode() {
   run_sandbox
   expect_same_launch --cp .env --cp tracked/.env test env
   echo 'PASS: --cp launches mount mode as it would without it'
-}
-
-test_ephemeral_tmp_skips_session_tmp() {
-  cp "$FAKE_DOCKER_ARGS_FILE" "$fixture/persistent-tmp-args"
-  touch "$session_dir/tmp/scratch"
-  run_sandbox DOCKERSAND_GIT_STRATEGY=clone DOCKERSAND_SESSION=identity DOCKERSAND_EPHEMERAL_TMP=1
-  assert_no_arg "type=bind,\"src=$session_dir/tmp\",\"dst=/tmp\""
-  assert_arg "type=bind,\"src=$session_dir/repos\",\"dst=/home/work/repos\""
-  # Empty selects the default strategy
-  expect_same_launch DOCKERSAND_GIT_STRATEGY= DOCKERSAND_EPHEMERAL_TMP=0 --session identity --ephemeral-tmp test env
-  [[ -e "$session_dir/tmp/scratch" ]] || fail 'an ephemeral run removed the saved /tmp'
-  run_sandbox
-  assert_no_arg_matching '*"dst=/tmp"*'
-  # Last, as the resume test below compares against this launch
-  run_sandbox DOCKERSAND_GIT_STRATEGY=clone DOCKERSAND_SESSION=identity DOCKERSAND_EPHEMERAL_TMP=0
-  cmp -s "$fixture/persistent-tmp-args" "$FAKE_DOCKER_ARGS_FILE" || fail 'resuming changed the session /tmp mount'
-  echo 'PASS: --ephemeral-tmp opts out of the session /tmp, which mount mode never has'
-}
-
-test_session_switch_resumes_clone() {
-  expect_same_launch DOCKERSAND_SESSION=ignored --session identity --git-strategy clone -- test env
-  echo 'PASS: --session overrides the environment and resumes the same clone'
 }
 
 # Without -i, a shell resumed with the hint would get no input
@@ -414,7 +403,8 @@ test_egress_switch_needs_running_proxy() {
 }
 
 test_concurrent_session_launches() {
-  local dir="$XDG_STATE_HOME/dockersand/sessions/$checkout_name/shared" pid
+  local sessions="$XDG_STATE_HOME/dockersand/sessions/$checkout_name"
+  local dir="$sessions/shared" pid
   write_hook "$user_hooks/hold" '
     touch "$FAKE_DOCKER_ARGS_FILE.ready"
     while [[ -e "$FAKE_DOCKER_ARGS_FILE.ready" ]]; do sleep 0.1; done
@@ -425,9 +415,11 @@ test_concurrent_session_launches() {
   expect_rejected DOCKERSAND_GIT_STRATEGY=clone run --session shared test
   grep -Fq 'session shared is already running' "$fixture/stderr" || fail 'missing contention diagnostic'
   run_sandbox DOCKERSAND_GIT_STRATEGY=clone --session independent test
+  touch "$sessions/independent/tmp/scratch"
   rm "$FAKE_DOCKER_ARGS_FILE.ready"
   if wait "$pid"; then fail 'failing hook succeeded'; fi
   [[ ! -e "$dir" ]] || fail 'failed launch left its session behind'
+  [[ -f "$sessions/independent/tmp/scratch" ]] || fail 'failed launch removed a sibling session'
 
   rm -f "$FAKE_DOCKER_ARGS_FILE"
   touch "$fixture/hold"
@@ -447,8 +439,6 @@ test_failed_launch_removes_only_its_new_session() {
   local sessions="$XDG_STATE_HOME/dockersand/sessions"
   expect_rejected DOCKERSAND_GIT_STRATEGY=clone DOCKERSAND_SESSION=failed run --egress test
   [[ ! -e "$sessions/$checkout_name/failed" ]] || fail 'failed launch left its new session behind'
-  expect_rejected DOCKERSAND_GIT_STRATEGY=clone DOCKERSAND_SESSION=identity run --egress test
-  [[ -d "$session_dir/repos/$(basename "$repo")/.git" ]] || fail 'failed launch removed a session it resumed'
   # The only session of a checkout takes the checkout's directory with it
   make_repo "$fixture/lonely"
   (repo="$fixture/lonely"; expect_rejected DOCKERSAND_GIT_STRATEGY=clone run --egress test)
@@ -735,20 +725,6 @@ test_hooks_learn_whether_on_a_terminal() {
   echo 'PASS: hooks get DOCKERSAND_TTY=1 when stdin and stdout are a terminal, 0 otherwise, and the launcher adds no -i or -t'
 }
 
-# Runs bundled hook $1 with DOCKERSAND_TTY=$2, and its stdin on a terminal if $3
-# is 1, or /dev/null. Sets out to what it prints.
-run_agent_hook() {
-  local hook="$src/libexec/dockersand/hooks/$1"
-  mkdir -p "$fixture/hook-home"
-  if (( $3 )); then
-    HOME="$fixture/hook-home" DOCKERSAND_TTY="$2" HOOK="$hook" OUT="$fixture/hook-out" SHELL="$BASH" \
-      script -qec '"$HOOK" >"$OUT"' /dev/null </dev/null >/dev/null || fail "hook $1 failed"
-    out="$(<"$fixture/hook-out")"
-  else
-    out="$(HOME="$fixture/hook-home" DOCKERSAND_TTY="$2" "$hook" </dev/null)" || fail "hook $1 failed"
-  fi
-}
-
 # Fails unless bundled hook $1, with a fresh HOME holding CSV metacharacters,
 # creates and mounts exactly the paths $2..., in order, then prints only the -i
 # for stdin off a terminal
@@ -778,21 +754,16 @@ test_agent_hooks_mount_their_config() {
 }
 
 test_agent_hooks_follow_stdin_and_terminal() {
-  local hook spec tty stdin_tty want flag
+  local hook HOME="$fixture/hook-home"
+  mkdir -p "$HOME"
   for hook in claude codex opencode pi; do
-    # DOCKERSAND_TTY, whether stdin is a terminal, and the flags expected.
-    # Only stdin a terminal is claude -p ... | jq, which mustn't wait for keys.
-    for spec in '0 0 -i' '0 1' '1 1 -i -t'; do
-      read -r tty stdin_tty want <<<"$spec"
-      run_agent_hook "$hook" "$tty" "$stdin_tty"
-      for flag in -i -t; do
-        if [[ " $want " == *" $flag "* ]]; then
-          grep -qx -- "$flag" <<<"$out" || fail "hook $hook printed no $flag for: $spec"
-        elif grep -qx -- "$flag" <<<"$out"; then
-          fail "hook $hook printed $flag for: $spec"
-        fi
-      done
-    done
+    APP="$hook" on_terminal '"$LAUNCHER" run "$APP" 2>"$ERR"'
+    assert_arg -i
+    assert_arg -t
+    # Only stdin is a terminal, as with claude -p ... | jq.
+    APP="$hook" on_terminal '"$LAUNCHER" run "$APP" 2>"$ERR" | cat'
+    assert_no_arg -i
+    assert_no_arg -t
   done
   echo 'PASS: bundled agent hooks print -i and -t on a terminal, and otherwise -i only for stdin off one'
 }
@@ -898,8 +869,8 @@ test_switches_after_app_pass_through() {
   echo 'PASS: switches after the app are passed through without enabling integrations'
 }
 
-# Leaves the sandbox in $sandbox running for the next two tests
-test_gcloud_token_forwarding_is_opt_in() {
+test_gcloud_token_lifecycle() {
+  local sandbox token_dir
   run_sandbox
   assert_no_arg_matching 'CLOUDSDK_*'
   assert_no_arg_matching '*/run/secrets/gcloud*'
@@ -918,17 +889,12 @@ test_gcloud_token_forwarding_is_opt_in() {
   [[ "$(stat -c %a "$(dirname "$token_dir")")" == 700 ]] || fail 'token directory not private'
   assert_arg "type=bind,\"src=$token_dir\",\"dst=/run/secrets/gcloud\",readonly"
   echo 'PASS: opt-in gcloud token forwarding'
-}
 
-test_gcloud_token_refreshes_while_running() {
   echo refreshed >"$FAKE_GCLOUD_TOKEN_FILE"
   touch -d '3 minutes ago' "$token_dir/token"
   wait_for grep -qx refreshed "$token_dir/token" || fail 'token not refreshed'
   echo 'PASS: gcloud token refreshes while the sandbox runs'
-}
 
-# Still in the sandbox left running above
-test_gcloud_refresh_failure_keeps_token_and_retries() {
   touch "$FAKE_GCLOUD_TOKEN_FILE.fail"
   echo retried >"$FAKE_GCLOUD_TOKEN_FILE"
   touch -d '3 minutes ago' "$token_dir/token"
@@ -940,9 +906,7 @@ test_gcloud_refresh_failure_keeps_token_and_retries() {
   wait_for grep -qx retried "$token_dir/token" || wait_for grep -qx retried "$token_dir/token" ||
     fail 'refresh not retried'
   echo 'PASS: a failed gcloud refresh keeps the token, and is retried'
-}
 
-test_gcloud_token_deleted_on_quit() {
   rm "$fixture/hold"
   wait "$sandbox" || fail 'launcher failed'
   wait_for test ! -e "$token_dir" || fail 'token left behind after the sandbox quit'
@@ -952,7 +916,7 @@ test_gcloud_token_deleted_on_quit() {
 # The launcher's parent execs sleep, which never reaps it, so the exited
 # docker run stays a zombie
 test_gcloud_token_deleted_when_unreaped() {
-  local parent
+  local parent token_dir
   rm -f "$FAKE_DOCKER_ARGS_FILE"
   touch "$fixture/hold"
   (cd "$repo" && DOCKERSAND_GIT_STRATEGY=mount DOCKERSAND_GCLOUD=1 FAKE_DOCKER_HOLD="$fixture/hold" \
@@ -1118,15 +1082,10 @@ test_invalid_env_rejected() {
 test_repository_identity_without_global_config
 test_global_identity_and_default_isolation
 test_repository_identity_overrides_global
-test_clone_uses_host_checkout_identity
-test_clone_session_keeps_repos_and_tmp_together
-test_ephemeral_tmp_skips_session_tmp
-test_session_switch_resumes_clone
+test_clone_session
 test_resume_hint_repeats_stdin_and_tty
 test_clone_holds_only_committed_history
-test_cp_copies_files_to_their_paths_in_the_clone
-test_failed_resume_preserves_copies
-test_cp_follows_no_links_in_the_clone
+test_copy_files_into_clone
 test_invalid_copies_rejected
 test_cp_does_nothing_in_mount_mode
 test_invalid_sessions_rejected
@@ -1166,10 +1125,7 @@ test_conditional_include_identity
 test_linked_worktree_identity
 test_dind_permissions
 test_switches_after_app_pass_through
-test_gcloud_token_forwarding_is_opt_in
-test_gcloud_token_refreshes_while_running
-test_gcloud_refresh_failure_keeps_token_and_retries
-test_gcloud_token_deleted_on_quit
+test_gcloud_token_lifecycle
 test_gcloud_token_deleted_when_unreaped
 test_gcloud_token_failure_prevents_launch
 test_gh_token_forwarding_is_opt_in

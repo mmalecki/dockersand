@@ -137,10 +137,10 @@ test_clone_sessions_resume_with_their_tmp() {
 }
 
 test_sessions_list_follows_a_running_session() {
-  hold_session held "$image" sh -c "$hold"
+  hold_session held "$image" sh -c "$hold" $'a "quote"\nnext line'
   wait_for session_is held running ||
     { cat "$fixture/held.stderr" >&2; fail 'held session not listed as running'; }
-  [[ "$("$launcher" sessions list)" == *"\"sh\" \"-c\" \"$hold\""* ]] || fail 'running command not listed'
+  [[ "$("$launcher" sessions list)" == *"\"sh\" \"-c\" \"$hold\""' "a \"quote\"\nnext line"'* ]] || fail 'running command not quoted'
   expect_rejected DOCKERSAND_GIT_STRATEGY=clone DOCKERSAND_SESSION=held run "$image" true
   grep -Fq 'session held is already running' "$fixture/stderr" || fail 'missing already running diagnostic'
   release held
