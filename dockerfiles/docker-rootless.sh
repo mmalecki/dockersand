@@ -32,22 +32,15 @@ if ! /usr/bin/docker info >/dev/null 2>&1; then
       --feature=containerd-snapshotter=false \
       >"$log" 2>&1 </dev/null 9>&- &
     daemon_pid=$!
-    ready=0
-    for ((attempt = 0; attempt < 30; attempt++)); do
-      if /usr/bin/docker info >/dev/null 2>&1; then
-        ready=1
-        break
-      fi
-      if ! kill -0 "$daemon_pid" 2>/dev/null; then
-        break
+    attempt=0
+    until /usr/bin/docker info >/dev/null 2>&1; do
+      if ! kill -0 "$daemon_pid" 2>/dev/null || (( ++attempt >= 30 )); then
+        echo "rootless Docker failed to start; see $log" >&2
+        cat "$log" >&2
+        exit 1
       fi
       sleep 1
     done
-    if [[ "$ready" != 1 ]]; then
-      echo "rootless Docker failed to start; see $log" >&2
-      cat "$log" >&2
-      exit 1
-    fi
   fi
   flock -u 9
   exec 9>&-
