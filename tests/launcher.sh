@@ -255,15 +255,12 @@ test_session_switch_resumes_clone() {
 # Without -i, a shell resumed with the hint would get no input
 test_resume_hint_repeats_stdin_and_tty() {
   local spec argv
-  for spec in ':' '-i:-i ' '-t -i:-it ' '--tty:-t ' '-ti:-it '; do
+  for spec in ':' '-i:-i ' '-t -i:-it ' '--tty:-t ' '-ti:-it ' '--egress -it -e TOKEN=secret:-it --egress '; do
     read -ra argv <<<"${spec%%:*}"
-    run_sandbox DOCKERSAND_GIT_STRATEGY=clone DOCKERSAND_SESSION=hint "${argv[@]}" test env
+    run_sandbox DOCKERSAND_GIT_STRATEGY=clone DOCKERSAND_SESSION=hint FAKE_EGRESS_PROXY=1 "${argv[@]}" test env
     grep -Fqx "session hint, resume with: dockersand run --session hint ${spec#*:}test" "$fixture/stderr" ||
       fail "wrong resume hint for '${spec%%:*}': $(head -1 "$fixture/stderr")"
   done
-  run_sandbox DOCKERSAND_GIT_STRATEGY=clone FAKE_EGRESS_PROXY=1 --session hint --egress -it -e TOKEN=secret test env
-  grep -Fqx 'session hint, resume with: dockersand run --session hint -it --egress test' "$fixture/stderr" ||
-    fail 'wrong resume hint for --egress'
   run_sandbox DOCKERSAND_GIT_STRATEGY=clone FAKE_EGRESS_PROXY=1 DOCKERSAND_EGRESS=true --session hint test
   grep -Fqx 'session hint, resume with: dockersand run --session hint --egress test' "$fixture/stderr" ||
     fail 'wrong resume hint for DOCKERSAND_EGRESS=true'

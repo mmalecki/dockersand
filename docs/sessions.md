@@ -4,9 +4,8 @@ In a Git repository, the sandbox works in a clone of its own, so it can't touch 
 `dockersand run` starts a new session with a new clone, unless you pass `--session <name>` to resume one (or to name a
 new one).
 
-The clone starts at your current HEAD, with your local branches, remote-tracking branches, tags and remotes. You can
-run `git diff origin/main...HEAD` without fetching first. The clone doesn't have uncommitted changes, stashes or
-untracked files. Resuming a session doesn't update its branches.
+The clone starts at your current HEAD, with your local branches, remote-tracking branches, tags and remotes.
+It doesn't have uncommitted changes, stashes or untracked files. Resuming a session doesn't update its branches.
 
 If a session is starting or running, another launch of the same name in the same checkout fails. Other sessions can
 run at the same time.
