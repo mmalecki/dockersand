@@ -205,7 +205,7 @@ resolve_repo() {
 
 # Clones the checkout to $1, moving it into place only once it's complete
 make_clone() {
-  local clone="$1" git_dir branch remote urls url
+  local clone="$1" git_dir branch remote urls url ref target
   local -a fetch_urls push_urls
   # Outside the session's repos, so an interrupted clone doesn't show up in the
   # sandbox. Global, as the EXIT trap doesn't see locals when set -e exits.
@@ -218,6 +218,11 @@ make_clone() {
   git_dir="$(git rev-parse --absolute-git-dir)"
   git -C "$clone_tmp" fetch -q --update-head-ok --update-shallow --tags "$git_dir" \
     HEAD 'refs/heads/*:refs/heads/*' 'refs/remotes/*:refs/remotes/*'
+  # Fetch resolves symbolic remote HEADs to commits. Make them follow their branches again.
+  git for-each-ref --format='%(refname) %(symref)' 'refs/remotes/*/HEAD' |
+    while read -r ref target; do
+      [[ -z "$target" ]] || git -C "$clone_tmp" symbolic-ref "$ref" "$target"
+    done
   # Smudge filters can ask Git where the clone came from during checkout.
   git -C "$clone_tmp" config --local remote.origin.url "$git_dir"
   if branch="$(git symbolic-ref -q HEAD)"; then

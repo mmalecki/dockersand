@@ -32,6 +32,7 @@ git -C "$repo" remote set-url --add --push mirrors "$fixture/push two"
 # Neither main nor origin/main is the checked-out branch, and their tips differ.
 git -C "$repo" branch -M main
 git -C "$repo" update-ref refs/remotes/origin/main HEAD
+git -C "$repo" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
 git -C "$repo" tag feature
 git -C "$repo" -c user.name=Fixture -c user.email=fixture@example.test commit -q --allow-empty -m main
 git -C "$repo" checkout -q -b feature
@@ -61,6 +62,10 @@ for ref in refs/heads/main refs/heads/feature refs/remotes/origin/main refs/tags
 done
 [[ "$(clone_git diff --name-only origin/main...HEAD)" == work && -f "$clone/work" ]] || fail 'missing feature work'
 echo 'PASS: the clone keeps local and remote-tracking branches and tags for offline diffs'
+
+clone_git update-ref refs/remotes/origin/main refs/heads/main
+[[ "$(clone_git rev-parse origin/HEAD)" == "$(clone_git rev-parse main)" ]] || fail 'origin/HEAD did not follow origin/main'
+echo 'PASS: remote HEAD follows its branch when the branch moves'
 
 for remote in origin fallback alias rewritten mirrors; do
   [[ "$(git -C "$repo" remote get-url --all "$remote")" == \
