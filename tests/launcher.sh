@@ -403,7 +403,8 @@ test_egress_switch_needs_running_proxy() {
 }
 
 test_concurrent_session_launches() {
-  local dir="$XDG_STATE_HOME/dockersand/sessions/$checkout_name/shared" pid
+  local sessions="$XDG_STATE_HOME/dockersand/sessions/$checkout_name"
+  local dir="$sessions/shared" pid
   write_hook "$user_hooks/hold" '
     touch "$FAKE_DOCKER_ARGS_FILE.ready"
     while [[ -e "$FAKE_DOCKER_ARGS_FILE.ready" ]]; do sleep 0.1; done
@@ -414,9 +415,11 @@ test_concurrent_session_launches() {
   expect_rejected DOCKERSAND_GIT_STRATEGY=clone run --session shared test
   grep -Fq 'session shared is already running' "$fixture/stderr" || fail 'missing contention diagnostic'
   run_sandbox DOCKERSAND_GIT_STRATEGY=clone --session independent test
+  touch "$sessions/independent/tmp/scratch"
   rm "$FAKE_DOCKER_ARGS_FILE.ready"
   if wait "$pid"; then fail 'failing hook succeeded'; fi
   [[ ! -e "$dir" ]] || fail 'failed launch left its session behind'
+  [[ -f "$sessions/independent/tmp/scratch" ]] || fail 'failed launch removed a sibling session'
 
   rm -f "$FAKE_DOCKER_ARGS_FILE"
   touch "$fixture/hold"
