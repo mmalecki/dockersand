@@ -260,7 +260,13 @@ test_resume_hint_repeats_stdin_and_tty() {
     grep -Fqx "session hint, resume with: dockersand run --session hint ${spec#*:}test" "$fixture/stderr" ||
       fail "wrong resume hint for '${spec%%:*}': $(head -1 "$fixture/stderr")"
   done
-  echo 'PASS: the resume hint repeats -i and -t'
+  run_sandbox DOCKERSAND_GIT_STRATEGY=clone FAKE_EGRESS_PROXY=1 --session hint --egress -it -e TOKEN=secret test env
+  grep -Fqx 'session hint, resume with: dockersand run --session hint -it --egress test' "$fixture/stderr" ||
+    fail 'wrong resume hint for --egress'
+  run_sandbox DOCKERSAND_GIT_STRATEGY=clone FAKE_EGRESS_PROXY=1 DOCKERSAND_EGRESS=true --session hint test
+  grep -Fqx 'session hint, resume with: dockersand run --session hint --egress test' "$fixture/stderr" ||
+    fail 'wrong resume hint for DOCKERSAND_EGRESS=true'
+  echo 'PASS: the resume hint repeats -i, -t and --egress'
 }
 
 test_invalid_sessions_rejected() {

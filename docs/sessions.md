@@ -7,6 +7,9 @@ new one).
 The clone starts on your current branch, with your branches, tags and remotes. It doesn't have uncommitted changes,
 stashes or untracked files. A session can only run in one sandbox at a time.
 
+The session name selects the files, not the launch options. The printed resume command repeats `-i`, `-t` and
+`--egress` when in use. Pass any other options you need again.
+
 ## Getting work out
 
 Either have the agent push a branch or open a PR (you'll need `--ssh` or `--gh` for that), or fetch from the clone. The

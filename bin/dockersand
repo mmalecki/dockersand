@@ -309,7 +309,9 @@ prepare_clone() {
   # Without -i, a resumed shell would get no input
   [[ "$io_flags" != *i* ]] || hint_flags+=i
   [[ "$io_flags" != *t* ]] || hint_flags+=t
-  echo "session $session, resume with: dockersand run --session $session${hint_flags:+ -$hint_flags} $app" >&2
+  hint_flags="${hint_flags:+ -$hint_flags}"
+  if opted_in DOCKERSAND_EGRESS; then hint_flags+=" --egress"; fi
+  echo "session $session, resume with: dockersand run --session $session$hint_flags $app" >&2
   # Everything the session keeps is under session_dir, so deleting it drops the
   # session. The whole of ~/repos is mounted, with the clone in it, so that
   # worktrees the sandbox creates next to the clone (../<name>) persist too.
