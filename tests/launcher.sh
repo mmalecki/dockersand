@@ -131,6 +131,7 @@ test_clone_holds_only_committed_history() {
   (repo="$fixture/detached"; run_sandbox DOCKERSAND_GIT_STRATEGY=clone DOCKERSAND_SESSION=detached)
   clone="$(echo "$XDG_STATE_HOME"/dockersand/sessions/detached-*/detached/repos/detached)"
   [[ "$(git -C "$clone" rev-parse HEAD)" == "$detached" ]] || fail 'clone is not at the detached HEAD'
+  if git -C "$clone" symbolic-ref -q HEAD; then fail 'clone is not detached'; fi
   git -C "$repo" worktree remove --force "$fixture/detached"
   echo 'PASS: clones hold committed history only, including a detached worktree HEAD'
 }

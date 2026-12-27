@@ -29,11 +29,28 @@ git -C "$repo" remote set-url --add mirrors https://fetch.example.test/second.gi
 git -C "$repo" remote set-url --add --push mirrors "$fixture/push one"
 git -C "$repo" remote set-url --add --push mirrors "$fixture/push two"
 
+# Neither main nor origin/main is the checked-out branch, and their tips differ.
+git -C "$repo" branch -M main
+git -C "$repo" update-ref refs/remotes/origin/main HEAD
+git -C "$repo" tag feature
+git -C "$repo" -c user.name=Fixture -c user.email=fixture@example.test commit -q --allow-empty -m main
+git -C "$repo" checkout -q -b feature
+echo work >"$repo/work"
+git -C "$repo" add work
+git -C "$repo" -c user.name=Fixture -c user.email=fixture@example.test commit -qm feature
+
 run_sandbox DOCKERSAND_GIT_STRATEGY=clone DOCKERSAND_SESSION=remotes test
 checkout="$(checkout_name "$repo")"
 clone="$XDG_STATE_HOME/dockersand/sessions/$checkout/remotes/repos/repo"
 # This clone is a test fixture, not an agent-controlled saved session.
 clone_git() { GIT_CONFIG_GLOBAL=/dev/null git -C "$clone" "$@"; }
+
+[[ "$(clone_git symbolic-ref HEAD)" == refs/heads/feature ]] || fail 'clone is not on feature'
+for ref in refs/heads/main refs/heads/feature refs/remotes/origin/main refs/tags/feature; do
+  [[ "$(clone_git rev-parse --verify "$ref")" == "$(git -C "$repo" rev-parse "$ref")" ]] || fail "wrong tip for $ref"
+done
+[[ "$(clone_git diff --name-only origin/main...HEAD)" == work && -f "$clone/work" ]] || fail 'missing feature work'
+echo 'PASS: the clone keeps local and remote-tracking branches and tags for offline diffs'
 
 for remote in origin fallback alias rewritten mirrors; do
   [[ "$(git -C "$repo" remote get-url --all "$remote")" == \
@@ -50,3 +67,13 @@ for destination in 'push one' 'push two'; do
     fail "commit did not reach $destination"
 done
 echo 'PASS: a push from the clone reaches both configured destinations'
+
+# A shallow checkout can only supply the history it has locally.
+git clone -q --no-local --depth=1 "$repo" "$fixture/shallow"
+repo="$fixture/shallow"
+# The launcher default may differ from the checkout's object format.
+run_sandbox GIT_DEFAULT_HASH=sha256 DOCKERSAND_GIT_STRATEGY=clone --session shallow test
+clone="$XDG_STATE_HOME/dockersand/sessions/$(checkout_name "$repo")/shallow/repos/shallow"
+[[ "$(clone_git rev-parse --is-shallow-repository)" == true &&
+   "$(clone_git rev-parse HEAD)" == "$(git -C "$repo" rev-parse HEAD)" ]] || fail 'wrong shallow clone'
+echo 'PASS: a shallow checkout keeps its HEAD and history boundary'

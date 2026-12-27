@@ -210,21 +210,21 @@ make_clone() {
   # Outside the session's repos, so an interrupted clone doesn't show up in the
   # sandbox. Global, as the EXIT trap doesn't see locals when set -e exits.
   clone_tmp="$(mktemp -d "$state/clone.tmp.XXXXXX")"
-  # --no-local: over Git's transport, which sends only what the refs reach.
-  # A local clone copies the whole object store, stashes and blobs that were
-  # only ever staged included, and can hardlink objects the sandbox could
-  # then rewrite. From this worktree's own git dir, not the common dir, so
-  # that a linked worktree's detached HEAD is sent too.
-  git clone -q --no-local --no-checkout "$(git rev-parse --absolute-git-dir)" "$clone_tmp"
-  if branch="$(git symbolic-ref -q --short HEAD)"; then
-    git -C "$clone_tmp" checkout -q -B "$branch" "$(git rev-parse HEAD)"
+  # Fetch only committed history, not the whole object store (which can
+  # include stashes and staged blobs). Keep branch names in their original
+  # namespaces. HEAD can be detached in a linked worktree, so fetch it
+  # explicitly from this worktree's own Git directory.
+  git init -q --object-format="$(git rev-parse --show-object-format)" "$clone_tmp"
+  git -C "$clone_tmp" fetch -q --update-head-ok --update-shallow --tags "$(git rev-parse --absolute-git-dir)" \
+    HEAD 'refs/heads/*:refs/heads/*' 'refs/remotes/*:refs/remotes/*'
+  if branch="$(git symbolic-ref -q HEAD)"; then
+    git -C "$clone_tmp" symbolic-ref HEAD "$branch"
+    git -C "$clone_tmp" reset -q --hard HEAD
   else
-    git -C "$clone_tmp" checkout -q --detach "$(git rev-parse HEAD)"
+    git -C "$clone_tmp" checkout -q -f --detach FETCH_HEAD
   fi
-  # Swap the host-path origin, unreachable from the sandbox, for the
-  # checkout's own remotes. Resolve host URL rewrites now: the sandbox does
-  # not receive the host gitconfig, and push URLs can differ from fetch URLs.
-  git -C "$clone_tmp" remote remove origin
+  # Resolve host URL rewrites now: the sandbox does not receive the host
+  # gitconfig, and push URLs can differ from fetch URLs.
   while read -r remote; do
     urls="$(git remote get-url --all "$remote")"
     mapfile -t fetch_urls <<<"$urls"
