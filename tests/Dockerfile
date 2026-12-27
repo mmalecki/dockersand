@@ -5,9 +5,10 @@ FROM debian:trixie
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
-    busybox ca-certificates curl git openssh-client \
+    busybox ca-certificates curl git netcat-openbsd openssh-client openssh-server openssl \
     dbus-bin libnotify-bin libsecret-tools \
     uidmap slirp4netns iproute2 procps \
+ && rm -f /etc/ssh/ssh_host_* \
  && rm -rf /var/lib/apt/lists/*
 
 RUN arch="$(dpkg --print-architecture)" \

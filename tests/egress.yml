@@ -1,0 +1,50 @@
+# Compose override for the policy tests. Squid's uplink is a second internal
+# bridge. Documentation addresses stand in for public IPv4 and IPv6 destinations.
+networks:
+  dockersand-egress:
+    internal: true
+    enable_ipv6: true
+    ipam:
+      config:
+        - subnet: 192.0.2.0/24
+        - subnet: 2001:db8:1::/64
+
+services:
+  dockersand-egress-proxy:
+    extra_hosts:
+      github.com: 192.0.2.10
+      v6.github.com: 2001:db8:1::10
+      unlisted.test: 192.0.2.10
+      private.github.com: 10.1.2.3
+      ssh.github.com: 10.1.2.4
+      internal.github.com: fd00::123
+      metadata.github.com: 169.254.42.42
+
+  origin:
+    image: ${TEST_IMAGE}
+    user: root
+    networks:
+      dockersand-egress:
+        ipv4_address: 192.0.2.10
+        ipv6_address: 2001:db8:1::10
+    volumes:
+      - ./client.pub:/client.pub:ro
+    healthcheck:
+      test: nc -z 127.0.0.1 22 && nc -z 127.0.0.1 80 && nc -z 127.0.0.1 443
+      interval: 1s
+      retries: 20
+    command:
+      - sh
+      - -ec
+      - |
+        mkdir -p /run/sshd /root/.ssh /www
+        cp /client.pub /root/.ssh/authorized_keys
+        ssh-keygen -A
+        git init -q --bare /repo.git
+        /usr/sbin/sshd
+        openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -noenc \
+          -subj /CN=github.com -keyout /key -out /cert
+        cd /www
+        echo 'local origin' >marker.txt
+        busybox httpd -p 80
+        exec openssl s_server -accept 443 -cert /cert -key /key -quiet -WWW
