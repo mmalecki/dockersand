@@ -223,7 +223,8 @@ make_clone() {
     while read -r ref target; do
       [[ -z "$target" ]] || git -C "$clone_tmp" symbolic-ref "$ref" "$target"
     done
-  # Smudge filters can ask Git where the clone came from during checkout.
+  # Give checkout filters (e.g. Git LFS) the local origin that git clone
+  # would have configured, before restoring the checkout's actual remotes.
   git -C "$clone_tmp" config --local remote.origin.url "$git_dir"
   if branch="$(git symbolic-ref -q HEAD)"; then
     git -C "$clone_tmp" symbolic-ref HEAD "$branch"
