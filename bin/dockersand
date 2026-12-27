@@ -299,7 +299,7 @@ copy_files() {
 # Makes or reuses the session's clone, and mounts it in place of the checkout,
 # and the session's /tmp unless DOCKERSAND_EPHEMERAL_TMP=1
 prepare_clone() {
-  local session checkout_name container_name session_dir repos clone hint_flags=""
+  local session checkout_name container_name names session_dir repos hint_flags=""
   if (( ! in_repo )); then
     die "DOCKERSAND_GIT_STRATEGY=clone needs a git repository"
   fi
@@ -318,7 +318,8 @@ prepare_clone() {
   flock -n "$session_lock" || die "session $session is already running or could not be locked"
   # A container can outlive its docker client.
   container_name="$(session_container_name "$checkout_name" "$session")"
-  if docker container inspect "$container_name" >/dev/null 2>&1; then
+  names="$(docker_container_names)" || die "unable to query Docker for session $session"
+  if has_line "$names" "$container_name"; then
     die "session $session is already running (container $container_name)"
   fi
   # Without -i, a resumed shell would get no input
@@ -332,24 +333,19 @@ prepare_clone() {
   # worktrees the sandbox creates next to the clone (../<name>) persist too.
   session_dir="$state/sessions/$checkout_name/$session"
   repos="$session_dir/repos"
-  clone="$repos/$repo_dir"
   [[ -d "$session_dir" ]] || new_session_dir="$session_dir"
-  mkdir -p "$session_dir/tmp"
+  mkdir -p "$session_dir/tmp" "$repos"
   # 700 keeps other host users out of what the sandbox wrote, including the
   # world-writable tmp. That is 1777 like any /tmp, so whatever user the image
   # runs as can use it. The sandbox can't swap either for a link: neither's
   # parent is mounted.
   chmod 700 "$session_dir"
   chmod 1777 "$session_dir/tmp"
+  # Resolve only repos. The sandbox can swap the clone itself for a link.
+  clone="$(realpath -- "$repos")/$repo_dir"
   if [[ ! -d "$clone" ]]; then
-    mkdir -p "$repos"
     make_clone "$clone"
   fi
-  # From repos, as the sandbox can swap the clone itself for a link, but not
-  # repos, whose parent isn't mounted
-  copy_files "$(realpath -- "$repos")/$repo_dir"
-  # Untracked directories don't exist in the clone, unless --cp made them
-  [[ -d "$clone/$subdir" ]] || subdir=""
   mount_src="$repos"
   mount_dst="/home/work/repos"
   echo "fetch from it with: git fetch $clone <branch>" >&2
@@ -720,7 +716,7 @@ need_value() {
 
 # Launches the sandbox: everything after the app passes through to the image
 run_app() {
-  local work_dir default_strategy=mount env_fd session_lock=""
+  local work_dir default_strategy=mount env_fd session_lock="" clone=""
   # docker run arguments given on the command line, -p specs and nameservers
   local -a user_args=() ports=() servers=()
 
@@ -828,6 +824,12 @@ run_app() {
     if opted_in DOCKERSAND_DBUS; then forward_dbus; fi
     forward_git_identity
     network_args
+    # Don't overwrite session files until the launch checks have passed.
+    if [[ -n "$clone" ]]; then
+      copy_files "$clone"
+      # An untracked directory may only exist after --cp.
+      [[ -d "$clone/$subdir" ]] || subdir=""
+    fi
   } {env_fd}<&-
   if [[ -s /proc/self/fd/$env_fd ]]; then
     sandbox_args+=(--env-file "/proc/self/fd/$env_fd")

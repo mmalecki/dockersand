@@ -61,6 +61,11 @@ write_hook() {
 install_fake_docker() {
   cat >"$fixture/bin/docker" <<'EOF'
 #!/usr/bin/env bash
+if [[ "$1 $2" == 'container ls' ]]; then
+  [[ -z "${FAKE_DOCKER_LIST_FAIL:-}" ]] || exit 1
+  echo "${FAKE_DOCKER_NAMES:-}"
+  exit 0
+fi
 if [[ "$1" == inspect && "${FAKE_EGRESS_PROXY:-}" == 1 ]]; then
   case "$3" in
     '{{.State.Running}}') echo true ;;

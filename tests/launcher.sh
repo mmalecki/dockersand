@@ -183,6 +183,21 @@ test_cp_copies_files_to_their_paths_in_the_clone() {
   echo 'PASS: --cp copies files to their paths in the clone, from the current directory, on every launch'
 }
 
+test_failed_resume_preserves_copies() {
+  local -a resume=(DOCKERSAND_GIT_STRATEGY=clone run --session copies --cp .env)
+  echo saved >"$clone/.env"
+  expect_rejected "${resume[@]}" --egress test
+  assert_copied .env saved
+  expect_rejected FAKE_GH_FAIL=1 "${resume[@]}" --gh test
+  assert_copied .env saved
+  expect_rejected FAKE_DOCKER_LIST_FAIL=1 "${resume[@]}" test
+  assert_copied .env saved
+  # A container can outlive the launcher holding the session lock.
+  expect_rejected "FAKE_DOCKER_NAMES=dockersand-$checkout_name-copies" "${resume[@]}" test
+  assert_copied .env saved
+  echo 'PASS: failed launch checks leave files in a resumed session alone'
+}
+
 # Links the sandbox could leave in the clone, leading to $fixture/victim
 test_cp_follows_no_links_in_the_clone() {
   mkdir "$fixture/victim"
@@ -1096,6 +1111,7 @@ test_session_switch_resumes_clone
 test_resume_hint_repeats_stdin_and_tty
 test_clone_holds_only_committed_history
 test_cp_copies_files_to_their_paths_in_the_clone
+test_failed_resume_preserves_copies
 test_cp_follows_no_links_in_the_clone
 test_invalid_copies_rejected
 test_cp_does_nothing_in_mount_mode
