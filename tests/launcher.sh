@@ -183,6 +183,21 @@ test_cp_copies_files_to_their_paths_in_the_clone() {
   echo 'PASS: --cp copies files to their paths in the clone, from the current directory, on every launch'
 }
 
+test_failed_resume_preserves_copies() {
+  local -a resume=(DOCKERSAND_GIT_STRATEGY=clone run --session copies --cp .env)
+  echo saved >"$clone/.env"
+  expect_rejected "${resume[@]}" --egress test
+  assert_copied .env saved
+  expect_rejected FAKE_GH_FAIL=1 "${resume[@]}" --gh test
+  assert_copied .env saved
+  expect_rejected FAKE_DOCKER_LIST_FAIL=1 "${resume[@]}" test
+  assert_copied .env saved
+  # A container can outlive the launcher holding the session lock.
+  expect_rejected "FAKE_DOCKER_NAMES=dockersand-$checkout_name-copies" "${resume[@]}" test
+  assert_copied .env saved
+  echo 'PASS: failed launch checks leave files in a resumed session alone'
+}
+
 # Links the sandbox could leave in the clone, leading to $fixture/victim
 test_cp_follows_no_links_in_the_clone() {
   mkdir "$fixture/victim"
@@ -193,9 +208,15 @@ test_cp_follows_no_links_in_the_clone() {
   run_sandbox DOCKERSAND_GIT_STRATEGY=clone --session copies --cp .env test env
   assert_copied .env changed
 
+  echo saved >"$clone/.env"
+  rm "$clone/tracked/.env"
+  mkdir "$clone/tracked/.env"
+  expect_rejected DOCKERSAND_GIT_STRATEGY=clone run --session copies --cp .env --cp tracked/.env test env
+  assert_copied .env saved
   rm -r "$clone/tracked"
   ln -s "$fixture/victim" "$clone/tracked"
-  expect_rejected DOCKERSAND_GIT_STRATEGY=clone run --session copies --cp tracked/.env test env
+  expect_rejected DOCKERSAND_GIT_STRATEGY=clone run --session copies --cp .env --cp tracked/.env test env
+  assert_copied .env saved
   grep -Fq 'refusing to copy tracked/.env' "$fixture/stderr" || fail 'missing diagnostic for a linked directory'
   # A directory to make, under a link
   rm -r "$clone/untracked"
@@ -623,18 +644,35 @@ test_hooks_that_cannot_run_fail_the_launch() {
   # Also one that another hook calls
   expect_rejected "HOME=$fixture/hook-home" run claude-browsers
   rm "$user_hooks/claude"
-  echo 'PASS: a hook that is not executable, or fails, fails the launch'
+  ln -s "$fixture/custom" "$user_hooks/claude"
+  expect_rejected "HOME=$fixture/hook-home" run claude
+  write_hook "$fixture/custom" 'printf "%s\n" -e USER_HOOK=1'
+  run_sandbox "HOME=$fixture/hook-home" claude
+  assert_arg USER_HOOK=1
+  rm "$user_hooks/claude"
+  mkdir "$user_hooks/claude"
+  expect_rejected "HOME=$fixture/hook-home" run claude
+  rmdir "$user_hooks/claude"
+  mkdir -p "$fixture/broken/dockersand"
+  ln -s "$fixture/missing" "$fixture/broken/dockersand/hooks"
+  expect_rejected "HOME=$fixture/hook-home" "XDG_CONFIG_HOME=$fixture/broken" run claude
+  echo 'PASS: an unusable or failing user hook stops the launch instead of running the bundled hook'
 }
 
-# A relative one would be a directory of the project's
-test_relative_config_home_is_ignored() {
+test_relative_xdg_paths_are_ignored() {
+  local state="$fixture/fallback-home/.local/state/dockersand" token_dir
   write_hook "$repo/dockersand/hooks/test" 'printf "%s\n" -e HOOK_RAN=1'
   write_hook "$fixture/fallback-home/.config/dockersand/hooks/test" 'printf "%s\n" -e HOOK_RAN=2'
-  run_sandbox XDG_CONFIG_HOME=. "HOME=$fixture/fallback-home"
+  run_sandbox XDG_CONFIG_HOME=. XDG_STATE_HOME=state XDG_RUNTIME_DIR=runtime "HOME=$fixture/fallback-home" \
+    DOCKERSAND_GIT_STRATEGY=clone --session xdg --gcloud test
   rm -r "$repo/dockersand" "$fixture/fallback-home/.config/dockersand/hooks/test"
   assert_no_arg HOOK_RAN=1
   assert_arg HOOK_RAN=2
-  echo 'PASS: a relative XDG_CONFIG_HOME is ignored'
+  assert_arg "io.dockersand.directory=$state/sessions/$checkout_name/xdg"
+  gcloud_token_dir
+  [[ "$token_dir" == "$state"/gcloud.* ]] || fail "wrong token directory: $token_dir"
+  [[ ! -e "$repo/state" && ! -e "$repo/runtime" ]] || fail 'XDG files created in the checkout'
+  echo 'PASS: relative XDG paths are ignored for hooks, sessions and tokens'
 }
 
 # What a hook prints, for checking one; the terminal state can be given
@@ -1087,6 +1125,7 @@ test_session_switch_resumes_clone
 test_resume_hint_repeats_stdin_and_tty
 test_clone_holds_only_committed_history
 test_cp_copies_files_to_their_paths_in_the_clone
+test_failed_resume_preserves_copies
 test_cp_follows_no_links_in_the_clone
 test_invalid_copies_rejected
 test_cp_does_nothing_in_mount_mode
@@ -1113,7 +1152,7 @@ test_hook_env_file
 test_hooks_call_other_hooks
 test_image_variants_get_their_apps_hooks
 test_hooks_that_cannot_run_fail_the_launch
-test_relative_config_home_is_ignored
+test_relative_xdg_paths_are_ignored
 test_hook_command_prints_a_hooks_arguments
 test_bundled_hooks_found_through_a_symlink
 test_hooks_learn_whether_on_a_terminal

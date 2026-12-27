@@ -15,6 +15,9 @@ git -C "$repo" remote set-url --push origin git@fork.example.test:project.git
 # Multiple URLs, with the implicit push fallback when no pushurl is configured.
 git -C "$repo" remote add fallback git@example.test:first.git
 git -C "$repo" remote set-url --add fallback git@example.test:second.git
+# An explicit push URL stays put even if it initially matches the fetch URL.
+git -C "$repo" remote add pinned https://example.test/original.git
+git -C "$repo" remote set-url --push pinned https://example.test/original.git
 # Host URL rewrites must still work when the sandbox has no host gitconfig.
 git config --global url.https://fetch.example.test/.insteadOf review:
 git config --global url.ssh://git@push.example.test/.pushInsteadOf https://rewrite.example.test/
@@ -74,6 +77,12 @@ for remote in origin fallback alias rewritten mirrors; do
      "$(clone_git remote get-url --push --all "$remote")" ]] || fail "push URLs changed for $remote"
   echo "PASS: $remote preserves all effective fetch and push URLs without host gitconfig"
 done
+
+clone_git remote set-url alias https://example.test/fork.git
+clone_git remote set-url pinned https://example.test/fork.git
+[[ "$(clone_git remote get-url --push --all alias)" == https://example.test/fork.git ]] || fail 'implicit push URL stayed put'
+[[ "$(clone_git remote get-url --push --all pinned)" == https://example.test/original.git ]] || fail 'explicit push URL changed'
+echo 'PASS: only implicit push URLs follow a changed fetch URL'
 
 clone_git push -q mirrors HEAD:refs/heads/probe
 expected="$(git -C "$repo" rev-parse HEAD)"

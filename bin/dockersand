@@ -4,6 +4,10 @@ set -euo pipefail
 # Defence in depth: ignore caller's GIT_DIR etc. so discovery starts from PWD
 unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR
 
+# Relative XDG paths would put hooks, sessions or tokens in the project.
+[[ "${XDG_CONFIG_HOME:-}" == /* ]] || unset XDG_CONFIG_HOME
+[[ "${XDG_STATE_HOME:-}" == /* ]] || unset XDG_STATE_HOME
+[[ "${XDG_RUNTIME_DIR:-}" == /* ]] || unset XDG_RUNTIME_DIR
 state="${XDG_STATE_HOME:-$HOME/.local/state}/dockersand"
 
 # The launcher's real path, with symlinks resolved. Its other files are under
@@ -205,8 +209,8 @@ resolve_repo() {
 
 # Clones the checkout to $1, moving it into place only once it's complete
 make_clone() {
-  local clone="$1" git_dir branch remote urls url ref target
-  local -a fetch_urls push_urls
+  local clone="$1" git_dir branch remote fetch push url ref target
+  local -a fetch_urls
   # Outside the session's repos, so an interrupted clone doesn't show up in the
   # sandbox. Global, as the EXIT trap doesn't see locals when set -e exits.
   clone_tmp="$(mktemp -d "$state/clone.tmp.XXXXXX")"
@@ -236,17 +240,23 @@ make_clone() {
   # Resolve host URL rewrites now: the sandbox does not receive the host
   # gitconfig, and push URLs can differ from fetch URLs.
   while read -r remote; do
-    urls="$(git remote get-url --all "$remote")"
-    mapfile -t fetch_urls <<<"$urls"
-    urls="$(git remote get-url --push --all "$remote")"
-    mapfile -t push_urls <<<"$urls"
+    fetch="$(git remote get-url --all "$remote")"
+    push="$(git remote get-url --push --all "$remote")"
+    mapfile -t fetch_urls <<<"$fetch"
     git -C "$clone_tmp" remote add "$remote" "${fetch_urls[0]}"
     for url in "${fetch_urls[@]:1}"; do
       git -C "$clone_tmp" config --local --add "remote.$remote.url" "$url"
     done
-    for url in "${push_urls[@]}"; do
+    # Leave implicit push URLs implicit so they follow git remote set-url.
+    if [[ "$push" == "$fetch" ]]; then
+      git config --get "remote.$remote.pushurl" >/dev/null || {
+        [[ $? == 1 ]] || die "could not read push URL for $remote"
+        continue
+      }
+    fi
+    while IFS= read -r url; do
       git -C "$clone_tmp" config --local --add "remote.$remote.pushurl" "$url"
-    done
+    done <<<"$push"
   done < <(git remote)
   mv -T "$clone_tmp" "$clone"
   clone_tmp=""
@@ -278,22 +288,28 @@ resolve_copies() {
 # nothing swaps them in between.
 copy_files() {
   local src rel dir
+  # Check every destination before replacing any saved file.
   for src in "${copies[@]}"; do
     rel="${src#"$rp_repo"}"
     dir="$1${rel%/*}"
     if [[ "$(realpath -m -- "$dir")" != "$dir" ]]; then
       die "refusing to copy ${rel#/}: a link in the clone leads elsewhere"
     fi
+    if [[ ! -L "$1$rel" && -d "$1$rel" ]]; then
+      die "refusing to copy ${rel#/}: destination is a directory"
+    fi
     mkdir -p -- "$dir"
+  done
+  for src in "${copies[@]}"; do
     # -T: onto a link to a directory, cp would copy into the directory
-    cp -T --remove-destination -- "$src" "$dir/${rel##*/}"
+    cp -T --remove-destination -- "$src" "$1${src#"$rp_repo"}"
   done
 }
 
 # Makes or reuses the session's clone, and mounts it in place of the checkout,
 # and the session's /tmp unless DOCKERSAND_EPHEMERAL_TMP=1
 prepare_clone() {
-  local session checkout_name container_name session_dir repos clone hint_flags=""
+  local session checkout_name container_name names session_dir repos hint_flags=""
   if (( ! in_repo )); then
     die "DOCKERSAND_GIT_STRATEGY=clone needs a git repository"
   fi
@@ -312,7 +328,8 @@ prepare_clone() {
   flock -n "$session_lock" || die "session $session is already running or could not be locked"
   # A container can outlive its docker client.
   container_name="$(session_container_name "$checkout_name" "$session")"
-  if docker container inspect "$container_name" >/dev/null 2>&1; then
+  names="$(docker_container_names)" || die "unable to query Docker for session $session"
+  if has_line "$names" "$container_name"; then
     die "session $session is already running (container $container_name)"
   fi
   # Without -i, a resumed shell would get no input
@@ -326,24 +343,19 @@ prepare_clone() {
   # worktrees the sandbox creates next to the clone (../<name>) persist too.
   session_dir="$state/sessions/$checkout_name/$session"
   repos="$session_dir/repos"
-  clone="$repos/$repo_dir"
   [[ -d "$session_dir" ]] || new_session_dir="$session_dir"
-  mkdir -p "$session_dir/tmp"
+  mkdir -p "$session_dir/tmp" "$repos"
   # 700 keeps other host users out of what the sandbox wrote, including the
   # world-writable tmp. That is 1777 like any /tmp, so whatever user the image
   # runs as can use it. The sandbox can't swap either for a link: neither's
   # parent is mounted.
   chmod 700 "$session_dir"
   chmod 1777 "$session_dir/tmp"
+  # Resolve only repos. The sandbox can swap the clone itself for a link.
+  clone="$(realpath -- "$repos")/$repo_dir"
   if [[ ! -d "$clone" ]]; then
-    mkdir -p "$repos"
     make_clone "$clone"
   fi
-  # From repos, as the sandbox can swap the clone itself for a link, but not
-  # repos, whose parent isn't mounted
-  copy_files "$(realpath -- "$repos")/$repo_dir"
-  # Untracked directories don't exist in the clone, unless --cp made them
-  [[ -d "$clone/$subdir" ]] || subdir=""
   mount_src="$repos"
   mount_dst="/home/work/repos"
   echo "fetch from it with: git fetch $clone <branch>" >&2
@@ -374,10 +386,8 @@ prepare_clone() {
 # of the hook's other commands run. DOCKERSAND_HOOK names the app, for
 # hook_command.
 print_hook() {
-  local app="$1" tty="$2" hook path="$PATH"
-  local config="${XDG_CONFIG_HOME:-}"
-  # Relative, it would be a directory of the project's
-  [[ "$config" == /* ]] || config="$HOME/.config"
+  local app="$1" tty="$2" hook dir path="$PATH"
+  local config="${XDG_CONFIG_HOME:-$HOME/.config}"
   local -a hooks=("$config/dockersand/hooks/$app" "${self%/*/*}/libexec/dockersand/hooks/$app")
   # Only for names without a tag or a /: with a /, the hook's name would be a
   # path into subdirectories of the hook directories
@@ -385,7 +395,16 @@ print_hook() {
   # From the hook for the same app, the bundled one: see hook_command
   [[ "${3:-}" != bundled ]] || hooks=("${hooks[1]}")
   for hook in "${hooks[@]}"; do
-    [[ -f "$hook" ]] || continue
+    if [[ ! -e "$hook" && ! -L "$hook" ]]; then
+      # An inaccessible directory or broken link can hide a user hook.
+      dir="${hook%/*}"
+      while [[ "$dir" == */* && ! -e "$dir" && ! -L "$dir" ]]; do
+        dir="${dir%/*}"
+      done
+      [[ -z "$dir" || ( -d "$dir" && -x "$dir" ) ]] || die "cannot search for hooks under $dir"
+      continue
+    fi
+    [[ -f "$hook" && -x "$hook" ]] || die "not an executable hook: $hook"
     [[ "$(command -v dockersand)" -ef "$self" ]] || path="${self%/*}:$PATH"
     PATH="$path" DOCKERSAND_HOOK="$app" DOCKERSAND_TTY="$tty" "$hook"
     return
@@ -713,7 +732,7 @@ need_value() {
 
 # Launches the sandbox: everything after the app passes through to the image
 run_app() {
-  local work_dir default_strategy=mount env_fd session_lock=""
+  local work_dir default_strategy=mount env_fd session_lock="" clone=""
   # docker run arguments given on the command line, -p specs and nameservers
   local -a user_args=() ports=() servers=()
 
@@ -821,6 +840,12 @@ run_app() {
     if opted_in DOCKERSAND_DBUS; then forward_dbus; fi
     forward_git_identity
     network_args
+    # Don't overwrite session files until the launch checks have passed.
+    if [[ -n "$clone" ]]; then
+      copy_files "$clone"
+      # An untracked directory may only exist after --cp.
+      [[ -d "$clone/$subdir" ]] || subdir=""
+    fi
   } {env_fd}<&-
   if [[ -s /proc/self/fd/$env_fd ]]; then
     sandbox_args+=(--env-file "/proc/self/fd/$env_fd")
