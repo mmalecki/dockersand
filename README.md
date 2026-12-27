@@ -31,7 +31,8 @@ dockersand run claude
 ```
 
 Claude Code starts in a fresh clone of the repository, with your usual `~/.claude`. Your working copy stays as it is.
-When it's done, have it push a branch, or `git fetch` its work from the clone (dockersand prints the command).
+Have it commit the work and `git fetch` it from the clone (dockersand prints the command), or with `--ssh` or `--gh`,
+you can have it push a branch.
 
 There are images for `codex`, `opencode` and `pi` [as well](docs/images.md), but any Docker image will do. To have a
 look around without an agent:
@@ -103,7 +104,7 @@ a `NAME=VALUE` shows up in the host's process list.
 ### Sessions
 
 Every `dockersand run` in a repository gets a new session, with its own clone. Its name is printed at startup, and
-resumes it later:
+can be passed to `--session` later to resume it:
 
 ```sh
 dockersand run --session <name> claude
