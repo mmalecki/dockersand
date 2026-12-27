@@ -1,24 +1,25 @@
 # dockersand
 
-`dockersand` wraps Docker and gVisor, creating lightweight sandboxes
-for your trusted-ish workloads, such as well-meaning LLM agents.
-It prevents them from accessing files outside the current project,
-devices and (optionally) network resources, while providing enough
-integrations around commonly used tooling (SSH, gcloud, Docker-in-Docker) that
-working in a Docker container doesn't feel frustrating.
+Give your coding agent its own Git clone and kernel. Keep working in yours.
+
+`dockersand` runs coding agents and other trusted-ish workloads in lightweight Docker sandboxes,
+using gVisor as a userspace kernel. Each session gets its own persistent clone of your repository.
+Comes with a low-config solution for popular agents (Claude Code, Codex, OpenCode and Pi; see [quick start](#quick-start)),
+as well as optional [integrations](./docc/integrations.md) for SSH forwarding, Docker-in-Docker, Google Cloud CLI authentication, etc.,
+to make working in a sandbox bearable.
 
 It's like pocket sand - it certainly won't stop anyone, but it'll definitely maybe slow them down.
 
 ## Quick start
 
-You'll need Linux and Docker, with [gVisor configured as a Docker
-runtime](https://gvisor.dev/docs/user_guide/quick_start/docker/).
+You'll need Linux and Docker, with [gVisor configured as a Docker runtime](https://gvisor.dev/docs/user_guide/quick_start/docker/).
 
 ```sh
 git clone https://github.com/mmalecki/dockersand
 cd dockersand
 make install PREFIX=$HOME/.local # ~/.local/bin needs to be on your PATH
 
+# For Claude, this is all you need:
 docker pull ghcr.io/mmalecki/dockersand/claude
 docker tag ghcr.io/mmalecki/dockersand/claude claude
 ```
@@ -38,6 +39,14 @@ look around without an agent:
 ```sh
 dockersand run -it alpine
 # Go exploring - you'll find your repository, but not much else of your machine.
+```
+
+Or fire up some random Vite application you just downloaded off GitHub, without
+worrying about what it'll do to your machine:
+
+```sh
+dockersand run -p 5173:5173 node:24 \
+     sh -c 'npm ci && npm run dev -- --host 0.0.0.0'
 ```
 
 ## What it does and doesn't protect
