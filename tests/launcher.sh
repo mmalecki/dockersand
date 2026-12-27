@@ -722,20 +722,6 @@ test_hooks_learn_whether_on_a_terminal() {
   echo 'PASS: hooks get DOCKERSAND_TTY=1 when stdin and stdout are a terminal, 0 otherwise, and the launcher adds no -i or -t'
 }
 
-# Runs bundled hook $1 with DOCKERSAND_TTY=$2, and its stdin on a terminal if $3
-# is 1, or /dev/null. Sets out to what it prints.
-run_agent_hook() {
-  local hook="$src/libexec/dockersand/hooks/$1"
-  mkdir -p "$fixture/hook-home"
-  if (( $3 )); then
-    HOME="$fixture/hook-home" DOCKERSAND_TTY="$2" HOOK="$hook" OUT="$fixture/hook-out" SHELL="$BASH" \
-      script -qec '"$HOOK" >"$OUT"' /dev/null </dev/null >/dev/null || fail "hook $1 failed"
-    out="$(<"$fixture/hook-out")"
-  else
-    out="$(HOME="$fixture/hook-home" DOCKERSAND_TTY="$2" "$hook" </dev/null)" || fail "hook $1 failed"
-  fi
-}
-
 # Fails unless bundled hook $1, with a fresh HOME holding CSV metacharacters,
 # creates and mounts exactly the paths $2..., in order, then prints only the -i
 # for stdin off a terminal
@@ -765,21 +751,16 @@ test_agent_hooks_mount_their_config() {
 }
 
 test_agent_hooks_follow_stdin_and_terminal() {
-  local hook spec tty stdin_tty want flag
+  local hook HOME="$fixture/hook-home"
+  mkdir -p "$HOME"
   for hook in claude codex opencode pi; do
-    # DOCKERSAND_TTY, whether stdin is a terminal, and the flags expected.
-    # Only stdin a terminal is claude -p ... | jq, which mustn't wait for keys.
-    for spec in '0 0 -i' '0 1' '1 1 -i -t'; do
-      read -r tty stdin_tty want <<<"$spec"
-      run_agent_hook "$hook" "$tty" "$stdin_tty"
-      for flag in -i -t; do
-        if [[ " $want " == *" $flag "* ]]; then
-          grep -qx -- "$flag" <<<"$out" || fail "hook $hook printed no $flag for: $spec"
-        elif grep -qx -- "$flag" <<<"$out"; then
-          fail "hook $hook printed $flag for: $spec"
-        fi
-      done
-    done
+    APP="$hook" on_terminal '"$LAUNCHER" run "$APP" 2>"$ERR"'
+    assert_arg -i
+    assert_arg -t
+    # Only stdin is a terminal, as with claude -p ... | jq.
+    APP="$hook" on_terminal '"$LAUNCHER" run "$APP" 2>"$ERR" | cat'
+    assert_no_arg -i
+    assert_no_arg -t
   done
   echo 'PASS: bundled agent hooks print -i and -t on a terminal, and otherwise -i only for stdin off one'
 }
