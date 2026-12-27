@@ -623,7 +623,16 @@ test_hooks_that_cannot_run_fail_the_launch() {
   # Also one that another hook calls
   expect_rejected "HOME=$fixture/hook-home" run claude-browsers
   rm "$user_hooks/claude"
-  echo 'PASS: a hook that is not executable, or fails, fails the launch'
+  ln -s "$fixture/custom" "$user_hooks/claude"
+  expect_rejected "HOME=$fixture/hook-home" run claude
+  write_hook "$fixture/custom" 'printf "%s\n" -e USER_HOOK=1'
+  run_sandbox "HOME=$fixture/hook-home" claude
+  assert_arg USER_HOOK=1
+  rm "$user_hooks/claude"
+  mkdir "$user_hooks/claude"
+  expect_rejected "HOME=$fixture/hook-home" run claude
+  rmdir "$user_hooks/claude"
+  echo 'PASS: an unusable or failing user hook stops the launch instead of running the bundled hook'
 }
 
 # A relative one would be a directory of the project's

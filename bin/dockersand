@@ -385,7 +385,8 @@ print_hook() {
   # From the hook for the same app, the bundled one: see hook_command
   [[ "${3:-}" != bundled ]] || hooks=("${hooks[1]}")
   for hook in "${hooks[@]}"; do
-    [[ -f "$hook" ]] || continue
+    [[ -e "$hook" || -L "$hook" ]] || continue
+    [[ -f "$hook" && -x "$hook" ]] || die "not an executable hook: $hook"
     [[ "$(command -v dockersand)" -ef "$self" ]] || path="${self%/*}:$PATH"
     PATH="$path" DOCKERSAND_HOOK="$app" DOCKERSAND_TTY="$tty" "$hook"
     return
