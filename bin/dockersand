@@ -4,6 +4,10 @@ set -euo pipefail
 # Defence in depth: ignore caller's GIT_DIR etc. so discovery starts from PWD
 unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR
 
+# Relative XDG paths would put hooks, sessions or tokens in the project.
+[[ "${XDG_CONFIG_HOME:-}" == /* ]] || unset XDG_CONFIG_HOME
+[[ "${XDG_STATE_HOME:-}" == /* ]] || unset XDG_STATE_HOME
+[[ "${XDG_RUNTIME_DIR:-}" == /* ]] || unset XDG_RUNTIME_DIR
 state="${XDG_STATE_HOME:-$HOME/.local/state}/dockersand"
 
 # The launcher's real path, with symlinks resolved. Its other files are under
@@ -377,9 +381,7 @@ prepare_clone() {
 # hook_command.
 print_hook() {
   local app="$1" tty="$2" hook path="$PATH"
-  local config="${XDG_CONFIG_HOME:-}"
-  # Relative, it would be a directory of the project's
-  [[ "$config" == /* ]] || config="$HOME/.config"
+  local config="${XDG_CONFIG_HOME:-$HOME/.config}"
   local -a hooks=("$config/dockersand/hooks/$app" "${self%/*/*}/libexec/dockersand/hooks/$app")
   # Only for names without a tag or a /: with a /, the hook's name would be a
   # path into subdirectories of the hook directories

@@ -650,15 +650,20 @@ test_hooks_that_cannot_run_fail_the_launch() {
   echo 'PASS: an unusable or failing user hook stops the launch instead of running the bundled hook'
 }
 
-# A relative one would be a directory of the project's
-test_relative_config_home_is_ignored() {
+test_relative_xdg_paths_are_ignored() {
+  local state="$fixture/fallback-home/.local/state/dockersand" token_dir
   write_hook "$repo/dockersand/hooks/test" 'printf "%s\n" -e HOOK_RAN=1'
   write_hook "$fixture/fallback-home/.config/dockersand/hooks/test" 'printf "%s\n" -e HOOK_RAN=2'
-  run_sandbox XDG_CONFIG_HOME=. "HOME=$fixture/fallback-home"
+  run_sandbox XDG_CONFIG_HOME=. XDG_STATE_HOME=state XDG_RUNTIME_DIR=runtime "HOME=$fixture/fallback-home" \
+    DOCKERSAND_GIT_STRATEGY=clone --session xdg --gcloud test
   rm -r "$repo/dockersand" "$fixture/fallback-home/.config/dockersand/hooks/test"
   assert_no_arg HOOK_RAN=1
   assert_arg HOOK_RAN=2
-  echo 'PASS: a relative XDG_CONFIG_HOME is ignored'
+  assert_arg "io.dockersand.directory=$state/sessions/$checkout_name/xdg"
+  gcloud_token_dir
+  [[ "$token_dir" == "$state"/gcloud.* ]] || fail "wrong token directory: $token_dir"
+  [[ ! -e "$repo/state" && ! -e "$repo/runtime" ]] || fail 'XDG files created in the checkout'
+  echo 'PASS: relative XDG paths are ignored for hooks, sessions and tokens'
 }
 
 # What a hook prints, for checking one; the terminal state can be given
@@ -1138,7 +1143,7 @@ test_hook_env_file
 test_hooks_call_other_hooks
 test_image_variants_get_their_apps_hooks
 test_hooks_that_cannot_run_fail_the_launch
-test_relative_config_home_is_ignored
+test_relative_xdg_paths_are_ignored
 test_hook_command_prints_a_hooks_arguments
 test_bundled_hooks_found_through_a_symlink
 test_hooks_learn_whether_on_a_terminal
