@@ -39,24 +39,38 @@ target "agents" {
   tags = [tag("agents")]
 }
 
-# Extra bases built on agents and the tools to check in each app.
-function "variant_checks" {
+# Extra bases, the tools they add, and the toolsets to check in each app.
+function "variants" {
   params = []
   result = {
-    agents-browsers = "chromium --version && firefox-esr --version"
-    agents-hardware = "cad --version && kicad-cli version && ngspice --version"
+    agents-browsers = { parent = "agents", recipe = "browsers", toolsets = ["browsers"] }
+    agents-hardware = { parent = "agents", recipe = "hardware", toolsets = ["hardware"] }
+    agents-full = { parent = "agents-hardware", recipe = "browsers", toolsets = ["browsers", "hardware"] }
   }
+}
+
+function "variant_checks" {
+  params = [base]
+  result = base == "agents" ? [] : [
+    for tools in variants()[base].toolsets : {
+      browsers = "chromium --version && firefox-esr --version"
+      hardware = "cad --version && kicad-cli version && ngspice --version"
+    }[tools]
+  ]
 }
 
 target "variants" {
   name = base
   matrix = {
-    base = keys(variant_checks())
+    base = keys(variants())
   }
   inherits = ["image"]
-  dockerfile = "dockerfiles/Dockerfile.${trimprefix(base, "agents-")}"
+  dockerfile = "dockerfiles/Dockerfile.${variants()[base].recipe}"
+  args = {
+    BASE = variants()[base].parent
+  }
   contexts = {
-    agents = "target:agents"
+    (variants()[base].parent) = "target:${variants()[base].parent}"
   }
   tags = [tag(base)]
 }
@@ -69,7 +83,7 @@ function "apps" {
 
 function "bases" {
   params = []
-  result = concat(["agents"], keys(variant_checks()))
+  result = concat(["agents"], keys(variants()))
 }
 
 # Use the base's suffix, e.g. claude-hardware on agents-hardware.
@@ -106,7 +120,7 @@ target "checks" {
   }
   dockerfile-inline = <<-EOT
     FROM image
-    RUN ${join(" && ", compact(["${app} --version", lookup(variant_checks(), base, "")]))}
+    RUN ${join(" && ", concat(["${app} --version"], variant_checks(base)))}
   EOT
   contexts = {
     image = "target:${app_image(app, base)}"
