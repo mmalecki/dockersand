@@ -4,8 +4,8 @@ Give your coding agent its own Git clone and kernel. Keep working in yours.
 
 `dockersand` runs coding agents and other trusted-ish workloads in lightweight Docker sandboxes,
 using gVisor as a userspace kernel. Each session gets its own persistent clone of your repository.
-Comes with a low-config solution for popular agents (Claude Code, Codex, OpenCode and Pi; see [quick start](#quick-start)),
-as well as optional [integrations](./docc/integrations.md) for SSH forwarding, Docker-in-Docker, Google Cloud CLI authentication, etc.,
+Comes with ready to use images for Claude Code, Codex, OpenCode and Pi,
+as well as optional [integrations](./docs/integrations.md) for SSH forwarding, Docker-in-Docker, Google Cloud CLI, etc.,
 to make working in a sandbox bearable.
 
 It's like pocket sand - it certainly won't stop anyone, but it'll definitely maybe slow them down.
