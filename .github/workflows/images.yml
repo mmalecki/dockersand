@@ -32,10 +32,8 @@ jobs:
     permissions:
       contents: read
       packages: write
-    # Each runner sets only its own output. Actions combines them for publish.
     outputs:
-      X64: ${{ steps.digests.outputs.X64 }}
-      ARM64: ${{ steps.digests.outputs.ARM64 }}
+      runners: ${{ strategy.job-total }}
     env:
       # Pull requests and other branches only build.
       PUBLISH: ${{ github.ref == 'refs/heads/latest' }}
@@ -73,15 +71,20 @@ jobs:
           set: '*.output=type=image,push=true,push-by-digest=true'
 
       - name: Collect image digests
-        id: digests
         if: env.PUBLISH == 'true'
         env:
           METADATA: ${{ steps.push.outputs.metadata }}
         run: |
-          digests=$(jq -ce '
-            with_entries({key: .value["image.name"], value: .value["containerimage.digest"]})
-          ' <<< "$METADATA")
-          echo "$RUNNER_ARCH=$digests" >> "$GITHUB_OUTPUT"
+          jq -e 'with_entries({key: .value["image.name"], value: .value["containerimage.digest"]})' \
+            <<< "$METADATA" > "digests-$RUNNER_ARCH.json"
+
+      - uses: actions/upload-artifact@v7
+        if: env.PUBLISH == 'true'
+        with:
+          name: digests-${{ runner.arch }}
+          path: digests-${{ runner.arch }}.json
+          if-no-files-found: error
+          overwrite: true
 
   publish:
     if: github.ref == 'refs/heads/latest'
@@ -93,6 +96,11 @@ jobs:
       packages: write
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: digests-*
+          path: digests
+          merge-multiple: true
       - uses: docker/login-action@v4
         with:
           registry: ghcr.io
@@ -102,19 +110,17 @@ jobs:
       - name: Publish multi-architecture images
         shell: bash
         env:
-          X64: ${{ needs.build.outputs.X64 }}
-          ARM64: ${{ needs.build.outputs.ARM64 }}
+          RUNNERS: ${{ needs.build.outputs.runners }}
         run: |
-          # Check both maps against the full Bake plan before changing any tags.
-          images=$(docker buildx bake --print | jq -er --argjson x64 "$X64" --argjson arm64 "$ARM64" '
-            ([.target[].tags[]] | sort) as $images
-            | def complete:
-                type == "object" and keys == $images
-                and all(.[]; type == "string" and test("\\Asha256:[0-9a-f]{64}\\z"));
-              if ($images | length > 0) and ($x64 | complete) and ($arm64 | complete) then
-                $images[] | [., $x64[.], $arm64[.]] | @tsv
-              else error("Missing or invalid image digests") end
-          ')
-          while IFS=$'\t' read -r image x64 arm64; do
-            docker buildx imagetools create --tag "$image" "$image@$x64" "$image@$arm64"
-          done <<< "$images"
+          # Check every runner's digests against Bake before changing any tags.
+          images=$(docker buildx bake --print | jq -ce '[.target[].tags[]] | sort')
+          jq -ser --argjson runners "$RUNNERS" --argjson images "$images" '
+            if length != $runners then error("Expected one architecture per matrix job") end
+            | if any(.[]; keys != $images) then error("Incomplete image set") end
+            | if any(.[][]; test("\\Asha256:[0-9a-f]{64}\\z") | not) then error("Invalid digest") end
+            | $images[] as $image
+            | [$image, (.[] | $image + "@" + .[$image])] | @tsv
+          ' digests/*.json > manifests
+          while IFS=$'\t' read -r -a refs; do
+            docker buildx imagetools create --tag "${refs[0]}" "${refs[@]:1}"
+          done < manifests
