@@ -18,19 +18,26 @@ concurrency:
   group: images-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  REGISTRY: ghcr.io/${{ github.repository }}
+
 jobs:
   build:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     permissions:
       contents: read
       packages: write
+    outputs:
+      runners: ${{ strategy.job-total }}
     env:
-      # Pull requests only build. So do runs from other branches, which would
-      # replace the published images with theirs.
+      # Pull requests and other branches only build.
       PUBLISH: ${{ github.ref == 'refs/heads/latest' }}
       # For both bake steps, so that publishing takes what was checked
-      REGISTRY: ghcr.io/${{ github.repository }}
       SOURCE: ${{ github.server_url }}/${{ github.repository }}
       REVISION: ${{ github.sha }}
     steps:
@@ -52,8 +59,68 @@ jobs:
         with:
           targets: checks
 
-      - name: Publish
+      - name: Push native images by digest
+        id: push
         if: env.PUBLISH == 'true'
         uses: docker/bake-action@v7
+        env:
+          # Keep the metadata small enough to pass as env; image attestations stay enabled.
+          BUILDX_METADATA_PROVENANCE: disabled
         with:
-          push: true
+          # The Bake tags are bare repository names, as push-by-digest requires.
+          set: '*.output=type=image,push=true,push-by-digest=true'
+
+      - name: Collect image digests
+        if: env.PUBLISH == 'true'
+        env:
+          METADATA: ${{ steps.push.outputs.metadata }}
+        run: |
+          jq -e 'with_entries({key: .value["image.name"], value: .value["containerimage.digest"]})' \
+            <<< "$METADATA" > "digests-$RUNNER_ARCH.json"
+
+      - uses: actions/upload-artifact@v7
+        if: env.PUBLISH == 'true'
+        with:
+          name: digests-${{ runner.arch }}
+          path: digests-${{ runner.arch }}.json
+          if-no-files-found: error
+          overwrite: true
+
+  publish:
+    if: github.ref == 'refs/heads/latest'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: digests-*
+          path: digests
+          merge-multiple: true
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Publish multi-architecture images
+        shell: bash
+        env:
+          RUNNERS: ${{ needs.build.outputs.runners }}
+        run: |
+          # Check every runner's digests against Bake before changing any tags.
+          images=$(docker buildx bake --print | jq -ce '[.target[].tags[]] | sort')
+          jq -ser --argjson runners "$RUNNERS" --argjson images "$images" '
+            if length != $runners then error("Expected one architecture per matrix job") end
+            | if any(.[]; keys != $images) then error("Incomplete image set") end
+            | if any(.[][]; test("\\Asha256:[0-9a-f]{64}\\z") | not) then error("Invalid digest") end
+            | $images[] as $image
+            | [$image, (.[] | $image + "@" + .[$image])] | @tsv
+          ' digests/*.json > manifests
+          while IFS=$'\t' read -r -a refs; do
+            docker buildx imagetools create --tag "${refs[0]}" "${refs[@]:1}"
+          done < manifests
