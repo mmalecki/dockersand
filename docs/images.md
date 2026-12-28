@@ -9,8 +9,8 @@
 | `agents-hardware`, `<image>-hardware` | The same, with [CAD and electronics tools](#hardware) |
 | `agents-full`, `<image>-full` | Both [browsers](#browsers) and [CAD and electronics tools](#hardware) |
 
-They're published to `ghcr.io/mmalecki/dockersand/<image>` and rebuilt weekly, for amd64 only. Tag them with their bare
-names, since that's what [hooks](hooks.md) go by. Pull and tag again to update:
+They're published to `ghcr.io/mmalecki/dockersand/<image>` and rebuilt weekly for amd64 and arm64. Tag them with their
+bare names, since that's what [hooks](hooks.md) go by. Pull and tag again to update:
 
 ```sh
 docker pull ghcr.io/mmalecki/dockersand/codex
