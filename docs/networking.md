@@ -18,8 +18,9 @@ A profile is a Squid configuration file. Two are bundled:
   Public addresses, including the host's public IP, are allowed.
 * `agents` only allows major inference providers, GitHub, npm and PyPI.
 
-The word after `--egress` is the profile if there is one by that name, and the app otherwise. To run an app named like a
-profile, such as the `agents` image, name both: `--egress permissive agents`.
+Without a profile, `--egress` keeps the one in `DOCKERSAND_EGRESS`, if any. The word after it is the profile if there's
+one by that name, and the app otherwise. To run an app named like a profile, such as the `agents` image, name both:
+`--egress permissive agents`.
 
 ### Your own profiles
 
@@ -37,9 +38,11 @@ A profile has to listen on port 3128. It can use the bundled `/etc/squid/private
 
 The first sandbox to use a profile starts its proxy, in a container named `dockersand-<profile>`. It's shared by all
 sandboxes with that profile, and keeps running after they quit. Each sandbox has its own network with the proxy, so they
-can't reach each other.
+can't reach each other. For that to hold through the proxy too, keep `http_access deny private` in your own profiles.
 
-Changes to a profile apply from the next launch with it, including to the sandboxes already running.
+Changes to a profile apply from the next launch with it, including to the sandboxes already running. There's one proxy
+per profile name on a Docker daemon, so if several users share the daemon, the profile of whoever launched last applies
+to all of them.
 
 To see what was denied, or replace the proxy with one from a newer image (sandboxes using it lose network access):
 

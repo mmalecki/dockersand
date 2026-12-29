@@ -98,7 +98,7 @@ passed to it.
 | `-i`, `-t` | | Same as in `docker run`. The agents' hooks add them for you |
 | `--entrypoint <path>` | `DOCKERSAND_ENTRYPOINT` | Override the image's entrypoint |
 
-Options override the environment variables, which take `1` or `0` for the on/off ones. `DOCKERSAND_EGRESS` takes a profile too. Pass secrets as `-e NAME`, since
+Options override the environment variables, which take `1` or `0` for the on/off ones. Pass secrets as `-e NAME`, since
 a `NAME=VALUE` shows up in the host's process list.
 
 ### Sessions
