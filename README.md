@@ -1,24 +1,25 @@
 # dockersand
 
-`dockersand` wraps Docker and gVisor, creating lightweight sandboxes
-for your trusted-ish workloads, such as well-meaning LLM agents.
-It prevents them from accessing files outside the current project,
-devices and (optionally) network resources, while providing enough
-integrations around commonly used tooling (SSH, gcloud, Docker-in-Docker) that
-working in a Docker container doesn't feel frustrating.
+Give your coding agent its own Git clone and kernel. Keep working in yours.
+
+`dockersand` runs coding agents and other trusted-ish workloads in lightweight Docker sandboxes,
+using gVisor as a userspace kernel. Each session gets its own persistent clone of your repository.
+Comes with ready to use images for Claude Code, Codex, OpenCode and Pi,
+as well as optional [integrations](./docs/integrations.md) for SSH forwarding, Docker-in-Docker, Google Cloud CLI, etc.,
+to make working in a sandbox bearable.
 
 It's like pocket sand - it certainly won't stop anyone, but it'll definitely maybe slow them down.
 
 ## Quick start
 
-You'll need Linux and Docker, with [gVisor configured as a Docker
-runtime](https://gvisor.dev/docs/user_guide/quick_start/docker/).
+You'll need Linux and Docker, with [gVisor configured as a Docker runtime](https://gvisor.dev/docs/user_guide/quick_start/docker/).
 
 ```sh
 git clone https://github.com/mmalecki/dockersand
 cd dockersand
 make install PREFIX=$HOME/.local # ~/.local/bin needs to be on your PATH
 
+# For Claude, this is all you need:
 docker pull ghcr.io/mmalecki/dockersand/claude
 docker tag ghcr.io/mmalecki/dockersand/claude claude
 ```
@@ -30,7 +31,8 @@ dockersand run claude
 ```
 
 Claude Code starts in a fresh clone of the repository, with your usual `~/.claude`. Your working copy stays as it is.
-When it's done, have it push a branch, or `git fetch` its work from the clone (dockersand prints the command).
+Have it commit the work and `git fetch` it from the clone (dockersand prints the command), or with `--ssh` or `--gh`,
+you can have it push a branch.
 
 There are images for `codex`, `opencode` and `pi` [as well](docs/images.md), but any Docker image will do. To have a
 look around without an agent:
@@ -38,6 +40,14 @@ look around without an agent:
 ```sh
 dockersand run -it alpine
 # Go exploring - you'll find your repository, but not much else of your machine.
+```
+
+Or fire up some random Vite application you just downloaded off GitHub, without
+worrying about what it'll do to your machine:
+
+```sh
+dockersand run -p 5173:5173 node:24 \
+     sh -c 'npm ci && npm run dev -- --host 0.0.0.0'
 ```
 
 ## What it does and doesn't protect
@@ -94,7 +104,7 @@ a `NAME=VALUE` shows up in the host's process list.
 ### Sessions
 
 Every `dockersand run` in a repository gets a new session, with its own clone. Its name is printed at startup, and
-resumes it later:
+can be passed to `--session` later to resume it:
 
 ```sh
 dockersand run --session <name> claude
