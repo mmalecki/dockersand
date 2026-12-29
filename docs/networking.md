@@ -8,19 +8,16 @@ By default, the sandbox can access the internet, your local network, and the hos
 It needs Docker Engine 29 or newer.
 
 ```sh
-dockersand run --egress <app>          # the permissive profile
-dockersand run --egress agents <app>
+dockersand run --egress <profile> <app>
 ```
 
 A profile is a Squid configuration file. Two are bundled:
 
-* `permissive` (the default) blocks the addresses in `private.acl`: the host, your local network and cloud metadata.
+* `permissive` blocks the addresses in `private.acl`: the host, your local network and cloud metadata.
   Public addresses, including the host's public IP, are allowed.
 * `agents` only allows major inference providers, GitHub, npm and PyPI.
 
-Without a profile, `--egress` keeps the one in `DOCKERSAND_EGRESS`, if any. The word after it is the profile if there's
-one by that name, and the app otherwise. To run an app named like a profile, such as the `agents` image, name both:
-`--egress permissive agents`.
+`DOCKERSAND_EGRESS` takes a profile too, and `1` stands for `permissive`.
 
 ### Your own profiles
 
