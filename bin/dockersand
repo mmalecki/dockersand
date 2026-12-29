@@ -51,7 +51,7 @@ opted_in() {
 
 # Fails on an opt-in variable that is neither on (1, true) nor off (0, false,
 # empty). Taking any other value as off would quietly launch without it.
-# DOCKERSAND_EGRESS can also name a profile, and is left empty or a profile.
+# DOCKERSAND_EGRESS names a profile instead, or is empty.
 check_opt_ins() {
   local var
   for var in DOCKERSAND_DIND DOCKERSAND_DBUS DOCKERSAND_GCLOUD DOCKERSAND_GH \
@@ -61,11 +61,10 @@ check_opt_ins() {
       *) die "invalid $var: ${!var} (expected 1, true, 0 or false)" ;;
     esac
   done
-  case "${DOCKERSAND_EGRESS:-}" in
-    '' | 0 | false) DOCKERSAND_EGRESS="" ;;
-    1 | true) DOCKERSAND_EGRESS=permissive ;;
-    *) egress_profile "$DOCKERSAND_EGRESS" >/dev/null || die "invalid DOCKERSAND_EGRESS: no profile named $DOCKERSAND_EGRESS" ;;
-  esac
+  DOCKERSAND_EGRESS="${DOCKERSAND_EGRESS:-}"
+  if [[ -n "$DOCKERSAND_EGRESS" ]] && ! egress_profile "$DOCKERSAND_EGRESS" >/dev/null; then
+    die "invalid DOCKERSAND_EGRESS: no profile named $DOCKERSAND_EGRESS"
+  fi
 }
 
 # Whether the user's or bundled file $1 is missing. Fails the launch if an

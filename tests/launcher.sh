@@ -271,9 +271,9 @@ test_resume_hint_repeats_stdin_and_tty() {
     grep -Fqx "session hint, resume with: dockersand run --session hint ${spec#*:}test" "$fixture/stderr" ||
       fail "wrong resume hint for '${spec%%:*}': $(head -1 "$fixture/stderr")"
   done
-  run_sandbox DOCKERSAND_GIT_STRATEGY=clone FAKE_EGRESS_PROXY=1 DOCKERSAND_EGRESS=true --session hint test
+  run_sandbox DOCKERSAND_GIT_STRATEGY=clone FAKE_EGRESS_PROXY=1 DOCKERSAND_EGRESS=permissive --session hint test
   grep -Fqx 'session hint, resume with: dockersand run --session hint --egress permissive test' "$fixture/stderr" ||
-    fail 'wrong resume hint for DOCKERSAND_EGRESS=true'
+    fail 'wrong resume hint for DOCKERSAND_EGRESS=permissive'
   echo 'PASS: the resume hint repeats -i, -t and --egress'
 }
 
@@ -399,15 +399,15 @@ assert_profile() {
 }
 
 test_egress_switch_uses_the_proxy() {
-  run_sandbox DOCKERSAND_EGRESS=1 FAKE_EGRESS_PROXY=1
+  run_sandbox DOCKERSAND_EGRESS=permissive FAKE_EGRESS_PROXY=1
   assert_arg dockersand-permissive-PID
   assert_profile "$src/share/dockersand/egress/permissive.conf"
   assert_arg HTTP_PROXY=http://172.30.0.2:3128
   assert_no_arg --add-host
-  expect_same_launch DOCKERSAND_EGRESS=0 FAKE_EGRESS_PROXY=1 --egress permissive test env
+  expect_same_launch FAKE_EGRESS_PROXY=1 --egress permissive test env
   expect_rejected run --egress permissive test
   grep -Fq 'unable to start dockersand-permissive' "$fixture/stderr" || fail 'missing proxy diagnostic'
-  echo 'PASS: --egress matches the environment opt-in and requires the proxy to start'
+  echo 'PASS: --egress matches DOCKERSAND_EGRESS and requires the proxy to start'
 }
 
 test_egress_profiles() {
@@ -431,7 +431,7 @@ test_egress_profiles() {
   grep -Fq "cannot search $user" "$fixture/stderr" || fail 'missing profile directory diagnostic'
   rm "$user"
 
-  for profile in mine ../agents agents.conf yes; do
+  for profile in mine ../agents agents.conf 1 0; do
     expect_rejected DOCKERSAND_GIT_STRATEGY=clone DOCKERSAND_SESSION=badegress "DOCKERSAND_EGRESS=$profile" FAKE_EGRESS_PROXY=1 run test
     grep -Fq "invalid DOCKERSAND_EGRESS: no profile named $profile" "$fixture/stderr" || fail "missing diagnostic for profile $profile"
   done
@@ -491,15 +491,15 @@ test_failed_launch_removes_only_its_new_session() {
 
 test_opt_in_values() {
   local var value
-  run_sandbox DOCKERSAND_EGRESS=1 FAKE_EGRESS_PROXY=1
-  expect_same_launch DOCKERSAND_EGRESS=true FAKE_EGRESS_PROXY=1
-  run_sandbox
+  run_sandbox DOCKERSAND_DIND=1
+  expect_same_launch DOCKERSAND_DIND=true
+  run_sandbox DOCKERSAND_EGRESS=
   for value in '' 0 false; do
-    expect_same_launch "DOCKERSAND_EGRESS=$value" "DOCKERSAND_DIND=$value" "DOCKERSAND_SSH=$value" FAKE_EGRESS_PROXY=1
+    expect_same_launch "DOCKERSAND_DIND=$value" "DOCKERSAND_SSH=$value"
   done
   for var in DIND DBUS GCLOUD GH SSH EPHEMERAL_TMP; do
     for value in yes TRUE 2 ' 1'; do
-      expect_rejected "DOCKERSAND_$var=$value" FAKE_EGRESS_PROXY=1 run test env
+      expect_rejected "DOCKERSAND_$var=$value" run test env
       grep -Fq "invalid DOCKERSAND_$var" "$fixture/stderr" || fail "missing diagnostic for DOCKERSAND_$var=$value"
     done
   done

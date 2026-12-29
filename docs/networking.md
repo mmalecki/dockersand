@@ -17,8 +17,6 @@ A profile is a Squid configuration file. Two are bundled:
   Public addresses, including the host's public IP, are allowed.
 * `agents` only allows major inference providers, GitHub, npm and PyPI.
 
-`DOCKERSAND_EGRESS` takes a profile too, and `1` stands for `permissive`.
-
 ### Your own profiles
 
 Put them in `~/.config/dockersand/egress/<profile>.conf` (or under `$XDG_CONFIG_HOME`). One named like a bundled profile
