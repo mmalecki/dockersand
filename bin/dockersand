@@ -13,6 +13,7 @@ state="${XDG_STATE_HOME:-$HOME/.local/state}/dockersand"
 # The launcher's real path, with symlinks resolved. Its other files are under
 # the parent of its directory: the install prefix, or the checkout.
 self="$(realpath "${BASH_SOURCE[0]}")"
+egress_dir="${self%/*/*}/share/dockersand/egress"
 
 # Removed if the launch fails before docker run: an unfinished clone, and a
 # session directory this launch created. exec doesn't run the trap, so a
@@ -49,17 +50,37 @@ opted_in() {
 }
 
 # Fails on an opt-in variable that is neither on (1, true) nor off (0, false,
-# empty). Taking any other value as off would, for DOCKERSAND_EGRESS=yes,
-# quietly launch with an open network.
+# empty). Taking any other value as off would quietly launch without it.
+# DOCKERSAND_EGRESS can also name a profile, and is left empty or a profile.
 check_opt_ins() {
   local var
   for var in DOCKERSAND_DIND DOCKERSAND_DBUS DOCKERSAND_GCLOUD DOCKERSAND_GH \
-    DOCKERSAND_SSH DOCKERSAND_EGRESS DOCKERSAND_EPHEMERAL_TMP; do
+    DOCKERSAND_SSH DOCKERSAND_EPHEMERAL_TMP; do
     case "${!var:-}" in
       '' | 0 | 1 | true | false) ;;
       *) die "invalid $var: ${!var} (expected 1, true, 0 or false)" ;;
     esac
   done
+  case "${DOCKERSAND_EGRESS:-}" in
+    '' | 0 | false) DOCKERSAND_EGRESS="" ;;
+    1 | true) DOCKERSAND_EGRESS=permissive ;;
+    *) egress_profile "$DOCKERSAND_EGRESS" >/dev/null || die "invalid DOCKERSAND_EGRESS: no profile named $DOCKERSAND_EGRESS" ;;
+  esac
+}
+
+# Prints the path of the Squid configuration for egress profile $1: the
+# user's, or else the bundled one
+egress_profile() {
+  local dir
+  [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || return 1
+  for dir in "${XDG_CONFIG_HOME:-$HOME/.config}/dockersand/egress" "$egress_dir"; do
+    # A broken link is the user's profile too, and fails when it's loaded
+    if [[ -e "$dir/$1.conf" || -L "$dir/$1.conf" ]]; then
+      echo "$dir/$1.conf"
+      return
+    fi
+  done
+  return 1
 }
 
 session_container_name() {
@@ -336,7 +357,7 @@ prepare_clone() {
   [[ "$io_flags" != *i* ]] || hint_flags+=i
   [[ "$io_flags" != *t* ]] || hint_flags+=t
   hint_flags="${hint_flags:+ -$hint_flags}"
-  if opted_in DOCKERSAND_EGRESS; then hint_flags+=" --egress"; fi
+  [[ -z "$DOCKERSAND_EGRESS" ]] || hint_flags+=" --egress $DOCKERSAND_EGRESS"
   echo "session $session, resume with: dockersand run --session $session$hint_flags $app" >&2
   # Everything the session keeps is under session_dir, so deleting it drops the
   # session. The whole of ~/repos is mounted, with the clone in it, so that
@@ -621,24 +642,88 @@ isolation_args() {
   fi
 }
 
-# DOCKERSAND_EGRESS=1: use the proxy from docker-compose.yml
+# Starts egress proxy $1 unless it's running, and loads the Squid
+# configuration at $2 if it's not the one in use
+start_proxy() {
+  local out
+  if [[ "$(docker inspect -f '{{.State.Running}}' "$1" 2>/dev/null)" != true ]]; then
+    echo "starting egress proxy $1..." >&2
+    docker rm -fv "$1" >/dev/null 2>&1 || true
+    # It's on the network of every sandbox using it. With forwarding on, as is
+    # Docker's default, they could reach each other by routing through it.
+    # It waits for the profile, as the image's own configuration is open.
+    docker run -d --name "$1" --restart on-failure \
+      --add-host host.docker.internal:host-gateway \
+      --sysctl net.ipv4.ip_forward=0 --sysctl net.ipv6.conf.all.forwarding=0 \
+      --entrypoint sh ubuntu/squid -c '
+        until [ -e /etc/squid/profile.conf ]; do sleep 0.1; done
+        exec entrypoint.sh -f /etc/squid/profile.conf -NYC
+      ' >/dev/null || die "unable to start $1"
+  fi
+  docker cp -qL "$2" "$1:/etc/squid/new.conf"
+  docker cp -qL "$egress_dir/private.acl" "$1:/etc/squid/new.acl"
+  # Squid refuses connections for a moment as it reloads. Other sandboxes may
+  # be using it, so don't reload the same files, or try to load broken ones.
+  out="$(docker exec "$1" sh -ec '
+    cd /etc/squid
+    if cmp -s new.conf profile.conf && cmp -s new.acl private.acl; then exit; fi
+    mv new.acl private.acl
+    squid -k parse -f /etc/squid/new.conf
+    if [ ! -e profile.conf ]; then exec mv new.conf profile.conf; fi
+    mv new.conf profile.conf
+    squid -k reconfigure -f /etc/squid/profile.conf
+  ' 2>&1)" || die "$(grep -v '| Processing' <<<"$out")"$'\n'"unable to load $2"
+  docker exec "$1" timeout 10 bash -c 'until : </dev/tcp/127.0.0.1/3128; do sleep 0.1; done' 2>/dev/null ||
+    die "$1 is not listening on port 3128; see docker logs $1"
+}
+
+# Docker keeps a network after its container is gone, so each launch removes
+# those of earlier ones. They're named after the PID of the launcher, which
+# exec keeps for docker run.
+remove_stale_networks() {
+  local network pid
+  for network in $(docker network ls --filter "label=dockersand.proxy=$1" --format '{{.Name}}'); do
+    pid="${network##*-}"
+    # One with our own PID is from an earlier process
+    [[ "$pid" == "$$" || ! -d "/proc/$pid" ]] || continue
+    # A container can outlive its docker client
+    [[ -z "$(docker network inspect -f "{{range .Containers}}{{if ne .Name \"$1\"}}{{.Name}}{{end}}{{end}}" "$network")" ]] || continue
+    docker network disconnect -f "$network" "$1" 2>/dev/null || true
+    docker network rm "$network" >/dev/null || true
+  done
+}
+
+# DOCKERSAND_EGRESS: the sandbox gets a network of its own, with just the
+# profile's proxy on it, so that sandboxes sharing the proxy can't reach each
+# other
 network_args() {
-  local proxy=dockersand-egress-proxy proxy_ip proxy_url host_gateway
-  if opted_in DOCKERSAND_EGRESS; then
-    if [[ "$(docker inspect -f '{{.State.Running}}' "$proxy" 2>/dev/null)" != true ]]; then
-      die "$proxy is not running; start it with docker compose up -d"
-    fi
+  local proxy network lock proxy_ip proxy_url host_gateway
+  if [[ -n "$DOCKERSAND_EGRESS" ]]; then
+    proxy="dockersand-$DOCKERSAND_EGRESS"
+    network="$proxy-$$"
+    mkdir -p "$state/locks"
+    exec {lock}>>"$state/locks/egress"
+    flock "$lock"
+    start_proxy "$proxy" "$(egress_profile "$DOCKERSAND_EGRESS")"
+    remove_stale_networks "$proxy"
+    # internal alone leaves host services reachable on the bridge. Docker
+    # picks the subnet. It would run out after some 30 of the default size.
+    docker network create --internal --ipv6 --subnet 0.0.0.0/28 \
+      -o com.docker.network.bridge.gateway_mode_ipv4=isolated \
+      -o com.docker.network.bridge.gateway_mode_ipv6=isolated \
+      --label "dockersand.proxy=$proxy" "$network" >/dev/null || die "unable to create network $network"
+    docker network connect "$network" "$proxy"
+    exec {lock}>&-
     # By IP: docker's embedded DNS doesn't resolve container names under runsc
-    proxy_ip="$(docker inspect -f '{{(index .NetworkSettings.Networks "dockersand-internal").IPAddress}}' "$proxy" 2>/dev/null || true)"
-    if [[ -z "$proxy_ip" ]]; then
-      die "$proxy is not attached to dockersand-internal; recreate it with docker compose up -d --force-recreate"
-    fi
+    proxy_ip="$(docker inspect -f "{{(index .NetworkSettings.Networks \"$network\").IPAddress}}" "$proxy")"
     proxy_url="http://$proxy_ip:3128"
     sandbox_args+=(
-      --network dockersand-internal
+      --network "$network"
       -e "HTTP_PROXY=$proxy_url" -e "http_proxy=$proxy_url"
       -e "HTTPS_PROXY=$proxy_url" -e "https_proxy=$proxy_url"
       -e "NO_PROXY=localhost,127.0.0.1" -e "no_proxy=localhost,127.0.0.1"
+      # Node ignores the above by default
+      -e NODE_USE_ENV_PROXY=1
       # ssh ignores HTTP proxies, so tunnel git's ssh through CONNECT
       -e "GIT_SSH_COMMAND=ssh -o ProxyCommand='nc -X connect -x $proxy_ip:3128 %h %p'"
     )
@@ -661,8 +746,8 @@ publish_args() {
   (( ${#specs[@]} )) || return 0
   # The internal network has no route to the host; Docker silently ignores
   # ports published on it
-  if opted_in DOCKERSAND_EGRESS; then
-    die "DOCKERSAND_PUBLISH doesn't work with DOCKERSAND_EGRESS=1"
+  if [[ -n "$DOCKERSAND_EGRESS" ]]; then
+    die "DOCKERSAND_PUBLISH doesn't work with DOCKERSAND_EGRESS"
   fi
   for spec in "${specs[@]}"; do
     if [[ "$spec" =~ ^$port$proto$ ]]; then
@@ -683,8 +768,8 @@ dns_args() {
   read -ra servers <<<"${DOCKERSAND_DNS:-}"
   (( ${#servers[@]} )) || return 0
   # The internal network has no route to them; the proxy resolves names
-  if opted_in DOCKERSAND_EGRESS; then
-    die "DOCKERSAND_DNS doesn't work with DOCKERSAND_EGRESS=1"
+  if [[ -n "$DOCKERSAND_EGRESS" ]]; then
+    die "DOCKERSAND_DNS doesn't work with DOCKERSAND_EGRESS"
   fi
   for server in "${servers[@]}"; do
     # Roughly an IPv4 or IPv6 address; Docker checks the rest
@@ -718,7 +803,7 @@ run options:
   --gcloud               Forward a Google Cloud token (DOCKERSAND_GCLOUD=1)
   --gh                   Forward a GitHub token (DOCKERSAND_GH=1)
   --ssh                  Forward the SSH agent and known_hosts (DOCKERSAND_SSH=1)
-  --egress               Use the egress proxy (DOCKERSAND_EGRESS=1)
+  --egress [<profile>]   Filter network access, permissive by default (DOCKERSAND_EGRESS)
 EOF
 }
 
@@ -743,7 +828,16 @@ run_app() {
       --gcloud) export DOCKERSAND_GCLOUD=1; shift ;;
       --gh) export DOCKERSAND_GH=1; shift ;;
       --ssh) export DOCKERSAND_SSH=1; shift ;;
-      --egress) export DOCKERSAND_EGRESS=1; shift ;;
+      --egress)
+        # The next word is the app, unless there's a profile by that name
+        if egress_profile "${2:-}" >/dev/null; then
+          export DOCKERSAND_EGRESS="$2"
+          shift
+        else
+          export DOCKERSAND_EGRESS=permissive
+        fi
+        shift
+        ;;
       --ephemeral-tmp) export DOCKERSAND_EPHEMERAL_TMP=1; shift ;;
       --session)
         need_value "$@"

@@ -15,8 +15,8 @@ These tests need no Docker daemon, they run against a fake `docker`:
 * `ssh-agent`, `ssh-keygen`, `curl`, `dbus-daemon` and `dbus-send`
 
 On a disposable Linux Docker daemon, `bash tests/live.sh --egress` also runs `tests/egress.sh`. It tests host
-inference and both Squid policies against local HTTP, HTTPS and SSH servers. It needs rootful Docker Engine 28+,
-Compose and Python 3, and uses the proxy's fixed container and network names.
+inference, isolation between sandboxes, and both bundled profiles against local HTTP, HTTPS and SSH servers. It needs
+rootful Docker Engine 29+ and Python 3, and replaces the `dockersand-permissive` and `dockersand-agents` proxies.
 
 ## Images
 

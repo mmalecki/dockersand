@@ -265,14 +265,14 @@ test_cp_does_nothing_in_mount_mode() {
 # Without -i, a shell resumed with the hint would get no input
 test_resume_hint_repeats_stdin_and_tty() {
   local spec argv
-  for spec in ':' '-i:-i ' '-t -i:-it ' '--tty:-t ' '-ti:-it ' '--egress -it -e TOKEN=secret:-it --egress '; do
+  for spec in ':' '-i:-i ' '-t -i:-it ' '--tty:-t ' '-ti:-it ' '--egress -it -e TOKEN=secret:-it --egress permissive ' '--egress agents:--egress agents '; do
     read -ra argv <<<"${spec%%:*}"
     run_sandbox DOCKERSAND_GIT_STRATEGY=clone DOCKERSAND_SESSION=hint FAKE_EGRESS_PROXY=1 "${argv[@]}" test env
     grep -Fqx "session hint, resume with: dockersand run --session hint ${spec#*:}test" "$fixture/stderr" ||
       fail "wrong resume hint for '${spec%%:*}': $(head -1 "$fixture/stderr")"
   done
   run_sandbox DOCKERSAND_GIT_STRATEGY=clone FAKE_EGRESS_PROXY=1 DOCKERSAND_EGRESS=true --session hint test
-  grep -Fqx 'session hint, resume with: dockersand run --session hint --egress test' "$fixture/stderr" ||
+  grep -Fqx 'session hint, resume with: dockersand run --session hint --egress permissive test' "$fixture/stderr" ||
     fail 'wrong resume hint for DOCKERSAND_EGRESS=true'
   echo 'PASS: the resume hint repeats -i, -t and --egress'
 }
@@ -362,7 +362,7 @@ test_invalid_ports_rejected() {
   [[ ! -e "$XDG_STATE_HOME/dockersand/sessions/$checkout_name/badport" ]] ||
     fail 'invalid port left a session behind'
   expect_rejected FAKE_EGRESS_PROXY=1 run --egress -p 80 test
-  grep -Fq "DOCKERSAND_PUBLISH doesn't work with DOCKERSAND_EGRESS=1" "$fixture/stderr" || fail 'missing egress diagnostic'
+  grep -Fq "DOCKERSAND_PUBLISH doesn't work with DOCKERSAND_EGRESS" "$fixture/stderr" || fail 'missing egress diagnostic'
   echo 'PASS: invalid ports and publishing with egress filtering are rejected'
 }
 
@@ -388,18 +388,54 @@ test_invalid_nameservers_rejected() {
   [[ ! -e "$XDG_STATE_HOME/dockersand/sessions/$checkout_name/baddns" ]] ||
     fail 'invalid nameserver left a session behind'
   expect_rejected FAKE_EGRESS_PROXY=1 run --egress --dns 192.0.2.1 test
-  grep -Fq "DOCKERSAND_DNS doesn't work with DOCKERSAND_EGRESS=1" "$fixture/stderr" || fail 'missing egress diagnostic'
+  grep -Fq "DOCKERSAND_DNS doesn't work with DOCKERSAND_EGRESS" "$fixture/stderr" || fail 'missing egress diagnostic'
   echo 'PASS: invalid nameservers and --dns with egress filtering are rejected'
 }
 
-test_egress_switch_needs_running_proxy() {
+# Fails unless the last launch loaded the profile at $1
+assert_profile() {
+  [[ "$(<"$FAKE_DOCKER_ARGS_FILE.profile")" == "$1" ]] ||
+    fail "expected profile $1, got $(<"$FAKE_DOCKER_ARGS_FILE.profile")"
+}
+
+test_egress_switch_uses_the_proxy() {
   run_sandbox DOCKERSAND_EGRESS=1 FAKE_EGRESS_PROXY=1
-  assert_arg dockersand-internal
+  assert_arg dockersand-permissive-PID
+  assert_profile "$src/share/dockersand/egress/permissive.conf"
   assert_arg HTTP_PROXY=http://172.30.0.2:3128
   assert_no_arg --add-host
   expect_same_launch DOCKERSAND_EGRESS=0 FAKE_EGRESS_PROXY=1 --egress test env
   expect_rejected run --egress test
-  echo 'PASS: --egress matches the environment opt-in and requires a running proxy'
+  grep -Fq 'unable to start dockersand-permissive' "$fixture/stderr" || fail 'missing proxy diagnostic'
+  echo 'PASS: --egress matches the environment opt-in and requires the proxy to start'
+}
+
+test_egress_profiles() {
+  local user="$XDG_CONFIG_HOME/dockersand/egress" profile
+  run_sandbox FAKE_EGRESS_PROXY=1 --egress agents test env
+  assert_arg dockersand-agents-PID
+  assert_profile "$src/share/dockersand/egress/agents.conf"
+  expect_same_launch FAKE_EGRESS_PROXY=1 DOCKERSAND_EGRESS=agents
+  expect_same_launch FAKE_EGRESS_PROXY=1 DOCKERSAND_EGRESS=permissive --egress agents test env
+
+  mkdir -p "$user"
+  touch "$user/agents.conf" "$user/mine.conf"
+  run_sandbox FAKE_EGRESS_PROXY=1 --egress agents test env
+  assert_profile "$user/agents.conf"
+  run_sandbox FAKE_EGRESS_PROXY=1 --egress mine test env
+  assert_arg dockersand-mine-PID
+  # An app by a profile's name needs the profile spelled out
+  run_sandbox FAKE_EGRESS_PROXY=1 --egress permissive mine env
+  assert_arg dockersand-permissive-PID
+  assert_arg mine
+  rm -r "$user"
+
+  for profile in mine ../agents agents.conf yes; do
+    expect_rejected DOCKERSAND_GIT_STRATEGY=clone DOCKERSAND_SESSION=badegress "DOCKERSAND_EGRESS=$profile" FAKE_EGRESS_PROXY=1 run test
+    grep -Fq "invalid DOCKERSAND_EGRESS: no profile named $profile" "$fixture/stderr" || fail "missing diagnostic for profile $profile"
+  done
+  [[ ! -e "$XDG_STATE_HOME/dockersand/sessions/$checkout_name/badegress" ]] || fail 'invalid profile left a session behind'
+  echo 'PASS: egress profiles come from the user, then the bundled ones, and must exist'
 }
 
 test_concurrent_session_launches() {
@@ -457,7 +493,7 @@ test_opt_in_values() {
   for value in '' 0 false; do
     expect_same_launch "DOCKERSAND_EGRESS=$value" "DOCKERSAND_DIND=$value" "DOCKERSAND_SSH=$value" FAKE_EGRESS_PROXY=1
   done
-  for var in DIND DBUS GCLOUD GH SSH EGRESS EPHEMERAL_TMP; do
+  for var in DIND DBUS GCLOUD GH SSH EPHEMERAL_TMP; do
     for value in yes TRUE 2 ' 1'; do
       expect_rejected "DOCKERSAND_$var=$value" FAKE_EGRESS_PROXY=1 run test env
       grep -Fq "invalid DOCKERSAND_$var" "$fixture/stderr" || fail "missing diagnostic for DOCKERSAND_$var=$value"
@@ -1097,7 +1133,8 @@ test_publish_switches_override_environment
 test_invalid_ports_rejected
 test_dns_switch_overrides_environment
 test_invalid_nameservers_rejected
-test_egress_switch_needs_running_proxy
+test_egress_switch_uses_the_proxy
+test_egress_profiles
 test_failed_launch_removes_only_its_new_session
 test_concurrent_session_launches
 test_opt_in_values

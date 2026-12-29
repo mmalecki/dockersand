@@ -5,35 +5,58 @@ By default, the sandbox can access the internet, your local network, and the hos
 ## Egress filtering
 
 `--egress` puts the sandbox in a network with no route to the outside, except through a Squid proxy for HTTP and SSH.
-It needs Docker Engine 28 or newer for [isolated gateway mode](https://docs.docker.com/engine/network/port-publishing/#gateway-modes).
-The internal bridge has no host address on either IPv4 or IPv6. Sandboxes on it can still reach each other.
-
-Start the proxy from `egress-proxy` in a checkout, or a copy of `<prefix>/share/dockersand/egress-proxy`:
+It needs Docker Engine 29 or newer.
 
 ```sh
-(cd egress-proxy && docker compose up -d)
-dockersand run --egress <app>
+dockersand run --egress <app>          # the permissive profile
+dockersand run --egress agents <app>
 ```
 
-**Upgrading an existing proxy:** Stop all sandboxes using `--egress`, update your copy of `docker-compose.yml`,
-then run `docker compose down && docker compose up -d` from its directory. Restarting Squid alone doesn't replace
-the old network. The launcher doesn't check the bridge settings, so an old network can still expose host services.
+A profile is a Squid configuration file. Two are bundled:
 
-There are two configurations, picked in `docker-compose.yml`:
+* `permissive` (the default) blocks the addresses in `private.acl`: the host, your local network and cloud metadata.
+  Public addresses, including the host's public IP, are allowed.
+* `agents` only allows major inference providers, GitHub, npm and PyPI.
 
-* `squid.permissive.conf` (the default) blocks the addresses in `private.acl`. Public addresses, including the host's
-  public IP, are allowed.
-* `squid.conf` only allows major inference providers, GitHub, npm and PyPI. You'll most likely need to adjust it.
+The word after `--egress` is the profile if there is one by that name, and the app otherwise. To run an app named like a
+profile, such as the `agents` image, name both: `--egress permissive agents`.
+
+### Your own profiles
+
+Put them in `~/.config/dockersand/egress/<profile>.conf` (or under `$XDG_CONFIG_HOME`). One named like a bundled profile
+replaces it. The easiest way to start is from a copy of a bundled one:
+
+```sh
+mkdir -p ~/.config/dockersand/egress
+cp <prefix>/share/dockersand/egress/agents.conf ~/.config/dockersand/egress/
+```
+
+A profile has to listen on port 3128. It can use the bundled `/etc/squid/private.acl`, but no other files.
+
+### The proxy
+
+The first sandbox to use a profile starts its proxy, in a container named `dockersand-<profile>`. It's shared by all
+sandboxes with that profile, and keeps running after they quit. Each sandbox has its own network with the proxy, so they
+can't reach each other.
+
+Changes to a profile apply from the next launch with it, including to the sandboxes already running.
+
+To see what was denied, or replace the proxy with one from a newer image (sandboxes using it lose network access):
+
+```sh
+docker logs dockersand-<profile> 2>&1 | grep DENIED
+docker pull ubuntu/squid && docker rm -fv dockersand-<profile>
+```
 
 ### Inference on the host
 
-In the active Squid configuration, set `host_ports` to the service's port and uncomment
-`http_access allow host_services host_ports`. Run `docker compose up -d --force-recreate` to apply the change.
+In your copy of the profile, set `host_ports` to the service's port and uncomment
+`http_access allow host_services host_ports`.
 
 For example, point your client at `http://host.docker.internal:9931/v1`. The client must use the HTTP proxy.
-Squid resolves the name to Docker's `host-gateway`, normally the host address on the default bridge (`docker0`),
-not the gateway of `dockersand-egress`. The service must listen on that address (not just `127.0.0.1`) and the host
-firewall must allow the connection from the proxy.
+Squid resolves the name to Docker's `host-gateway`, normally the host address on the default bridge (`docker0`).
+The service must listen on that address (not just `127.0.0.1`) and the host firewall must allow the connection from the
+proxy.
 
 ## Accessing the host
 

@@ -10,7 +10,7 @@ on:
       - 'Makefile'
       - 'tests/**'
       - 'dockerfiles/**'
-      - 'egress-proxy/**'
+      - 'share/**'
       - '.github/workflows/**'
   pull_request:
     paths: *paths

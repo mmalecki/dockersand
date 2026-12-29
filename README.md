@@ -90,7 +90,7 @@ passed to it.
 | `--gcloud` | `DOCKERSAND_GCLOUD` | Forward a [Google Cloud access token](docs/integrations.md#google-cloud) |
 | `--dbus` | `DOCKERSAND_DBUS` | Forward the [session bus](docs/integrations.md#d-bus), for notifications and secrets |
 | `--dind` | `DOCKERSAND_DIND` | Enable [nested Docker](docs/integrations.md#docker) |
-| `--egress` | `DOCKERSAND_EGRESS` | Use the [egress proxy](docs/networking.md#egress-filtering) (Docker Engine 28+) |
+| `--egress [<profile>]` | `DOCKERSAND_EGRESS` | [Filter network access](docs/networking.md#egress-filtering), with the `permissive` profile by default (Docker Engine 29+) |
 | `-p`, `--publish <spec>` | `DOCKERSAND_PUBLISH` | [Publish a port](docs/networking.md#publishing-ports), on `127.0.0.1` by default |
 | `--dns <ip>` | `DOCKERSAND_DNS` | Use [this nameserver](docs/networking.md#dns) instead of the host's |
 | `--host-gateway <name>` | `DOCKERSAND_HOST_GATEWAY` | Name the host (`host.docker.internal` by default) |
@@ -98,7 +98,7 @@ passed to it.
 | `-i`, `-t` | | Same as in `docker run`. The agents' hooks add them for you |
 | `--entrypoint <path>` | `DOCKERSAND_ENTRYPOINT` | Override the image's entrypoint |
 
-Options override the environment variables, which take `1` or `0` for the on/off ones. Pass secrets as `-e NAME`, since
+Options override the environment variables, which take `1` or `0` for the on/off ones. `DOCKERSAND_EGRESS` takes a profile too. Pass secrets as `-e NAME`, since
 a `NAME=VALUE` shows up in the host's process list.
 
 ### Sessions

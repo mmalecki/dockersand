@@ -18,8 +18,9 @@ after the sandbox quits, until you revoke it. It's read at launch, so relaunch a
 `--gcloud` passes a short-lived access token from `gcloud auth print-access-token`, and your default project. Your
 refresh tokens and account name stay on the host.
 
-The token is renewed for as long as the sandbox runs, and deleted from the host when it quits. With `--egress` and
-`squid.conf`, you'll need to allow `.googleapis.com`.
+The token is renewed for as long as the sandbox runs, and deleted from the host when it quits. With
+`--egress agents`, you'll need [your own copy of the profile](networking.md#your-own-profiles) that allows
+`.googleapis.com`.
 
 Terraform gets the token too, but only reads it when it starts. A run that outlasts the token fails partway through, and
 there might be just a few minutes left on it.

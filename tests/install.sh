@@ -12,8 +12,11 @@ expected=(bin/dockersand libexec/dockersand/agent.bash)
 for file in "$src"/libexec/dockersand/hooks/*; do
   expected+=("libexec/dockersand/hooks/${file##*/}")
 done
-for file in "$src"/dockerfiles/* "$src"/egress-proxy/*; do
+for file in "$src"/dockerfiles/*; do
   expected+=("share/dockersand/${file#"$src"/}")
+done
+for file in "$src"/share/dockersand/egress/*; do
+  expected+=("${file#"$src"/}")
 done
 
 # Fails unless prefix $1 holds exactly the expected files of ours, with the
@@ -24,7 +27,7 @@ assert_installed() {
     mode=755
     [[ "$path" != share/* && "$path" != *.bash ]] || mode=644
     [[ -f "$1/$path" ]] || fail "$path not installed in $1"
-    cmp -s "$src/${path#share/dockersand/}" "$1/$path" || fail "$path installed with different contents"
+    cmp -s "$src/${path/#share\/dockersand\/dockerfiles/dockerfiles}" "$1/$path" || fail "$path installed with different contents"
     [[ "$(stat -c %a "$1/$path")" == "$mode" ]] || fail "$path installed with mode $(stat -c %a "$1/$path"), not $mode"
   done
   [[ "$(cd "$1" && find bin/dockersand libexec/dockersand share/dockersand -type f | sort)" == \

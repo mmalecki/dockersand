@@ -1,5 +1,5 @@
 # Destinations the sandbox must never reach: the host, LAN, cloud metadata.
-# Shared by squid.conf and squid.permissive.conf. One entry per line.
+# Shared by the bundled profiles. One entry per line.
 0.0.0.0/8
 127.0.0.0/8
 10.0.0.0/8
