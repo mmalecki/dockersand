@@ -67,7 +67,7 @@ test_host_inference() (
 
 # Two sandboxes started together, with no proxy running yet
 test_sessions_share_a_proxy_but_no_network() {
-  local profile=permissive address network addresses
+  local profile=permissive address network addresses server status
   docker rm -fv dockersand-permissive >/dev/null 2>&1 || true
   "$launcher" run --egress permissive "$image" \
     sh -c 'hostname -i | tr " " "\n" | grep -F . >address; exec busybox httpd -f -p 8000' </dev/null &
@@ -86,7 +86,15 @@ test_sessions_share_a_proxy_but_no_network() {
     fail 'the first sandbox is not listening'
   unreachable "http://$address:8000/"
   denied "http://$address:8000/"
-  docker network inspect "$network" >/dev/null || fail 'removed the network of a running sandbox'
+  # Or they could route through the proxy, given NET_ADMIN
+  [[ "$(docker exec dockersand-permissive cat /proc/sys/net/ipv4/ip_forward /proc/sys/net/ipv6/conf/all/forwarding)" == $'0\n0' ]] ||
+    fail 'the proxy forwards packets'
+
+  docker stop dockersand-permissive >/dev/null
+  request -o /dev/null http://10.0.0.1/ || fail 'launch with a stopped proxy failed'
+  server="$(docker ps -q --filter "network=$network" --filter "ancestor=$image")"
+  status="$(docker exec "$server" curl -s --max-time 5 -o /dev/null -w '%{http_code}' http://10.0.0.1/ || true)"
+  [[ "$status" == 403 ]] || fail "running sandbox lost the restarted proxy, got $status"
 
   kill "$server_sandbox"
   wait "$server_sandbox" || true
@@ -95,7 +103,7 @@ test_sessions_share_a_proxy_but_no_network() {
   # Only the last launch's is left
   [[ "$(docker network ls -q --filter label=dockersand.proxy=dockersand-permissive | wc -l)" == 1 ]] ||
     fail 'networks of earlier sandboxes were not removed'
-  echo "PASS: sandboxes share a proxy, but can't reach each other, and leave no networks behind"
+  echo "PASS: sandboxes share a proxy, and keep it over a restart, but can't reach each other, and leave no networks behind"
 }
 
 test_broken_profile_is_not_loaded() {

@@ -68,17 +68,26 @@ check_opt_ins() {
   esac
 }
 
+# Whether the user's or bundled file $1 is missing. Fails the launch if an
+# inaccessible directory or broken link can hide the user's.
+is_missing() {
+  local dir="${1%/*}"
+  [[ ! -e "$1" && ! -L "$1" ]] || return 1
+  while [[ "$dir" == */* && ! -e "$dir" && ! -L "$dir" ]]; do
+    dir="${dir%/*}"
+  done
+  [[ -z "$dir" || ( -d "$dir" && -x "$dir" ) ]] || die "cannot search $dir"
+}
+
 # Prints the path of the Squid configuration for egress profile $1: the
 # user's, or else the bundled one
 egress_profile() {
   local dir
   [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || return 1
   for dir in "${XDG_CONFIG_HOME:-$HOME/.config}/dockersand/egress" "$egress_dir"; do
-    # A broken link is the user's profile too, and fails when it's loaded
-    if [[ -e "$dir/$1.conf" || -L "$dir/$1.conf" ]]; then
-      echo "$dir/$1.conf"
-      return
-    fi
+    if is_missing "$dir/$1.conf"; then continue; fi
+    echo "$dir/$1.conf"
+    return
   done
   return 1
 }
@@ -407,7 +416,7 @@ prepare_clone() {
 # of the hook's other commands run. DOCKERSAND_HOOK names the app, for
 # hook_command.
 print_hook() {
-  local app="$1" tty="$2" hook dir path="$PATH"
+  local app="$1" tty="$2" hook path="$PATH"
   local config="${XDG_CONFIG_HOME:-$HOME/.config}"
   local -a hooks=("$config/dockersand/hooks/$app" "${self%/*/*}/libexec/dockersand/hooks/$app")
   # Only for names without a tag or a /: with a /, the hook's name would be a
@@ -416,15 +425,7 @@ print_hook() {
   # From the hook for the same app, the bundled one: see hook_command
   [[ "${3:-}" != bundled ]] || hooks=("${hooks[1]}")
   for hook in "${hooks[@]}"; do
-    if [[ ! -e "$hook" && ! -L "$hook" ]]; then
-      # An inaccessible directory or broken link can hide a user hook.
-      dir="${hook%/*}"
-      while [[ "$dir" == */* && ! -e "$dir" && ! -L "$dir" ]]; do
-        dir="${dir%/*}"
-      done
-      [[ -z "$dir" || ( -d "$dir" && -x "$dir" ) ]] || die "cannot search for hooks under $dir"
-      continue
-    fi
+    if is_missing "$hook"; then continue; fi
     [[ -f "$hook" && -x "$hook" ]] || die "not an executable hook: $hook"
     [[ "$(command -v dockersand)" -ef "$self" ]] || path="${self%/*}:$PATH"
     PATH="$path" DOCKERSAND_HOOK="$app" DOCKERSAND_TTY="$tty" "$hook"
@@ -645,9 +646,13 @@ isolation_args() {
 # Starts egress proxy $1 unless it's running, and loads the Squid
 # configuration at $2 if it's not the one in use
 start_proxy() {
-  local out
+  local out listening='until : </dev/tcp/127.0.0.1/3128; do sleep 0.1; done'
   if [[ "$(docker inspect -f '{{.State.Running}}' "$1" 2>/dev/null)" != true ]]; then
     echo "starting egress proxy $1..." >&2
+  fi
+  # A stopped one is still on the networks of running sandboxes. It can't start
+  # if any of its networks is gone.
+  if ! docker start "$1" >/dev/null 2>&1; then
     docker rm -fv "$1" >/dev/null 2>&1 || true
     # It's on the network of every sandbox using it. With forwarding on, as is
     # Docker's default, they could reach each other by routing through it.
@@ -667,13 +672,16 @@ start_proxy() {
   out="$(docker exec "$1" sh -ec '
     cd /etc/squid
     if cmp -s new.conf profile.conf && cmp -s new.acl private.acl; then exit; fi
-    mv new.acl private.acl
+    [ -e private.acl ] || cp new.acl private.acl
     squid -k parse -f /etc/squid/new.conf
+    mv new.acl private.acl
     if [ ! -e profile.conf ]; then exec mv new.conf profile.conf; fi
+    # Squid may still be starting. The old profile could have the wrong port.
+    timeout 10 bash -c "$0" 2>/dev/null || true
     mv new.conf profile.conf
     squid -k reconfigure -f /etc/squid/profile.conf
-  ' 2>&1)" || die "$(grep -v '| Processing' <<<"$out")"$'\n'"unable to load $2"
-  docker exec "$1" timeout 10 bash -c 'until : </dev/tcp/127.0.0.1/3128; do sleep 0.1; done' 2>/dev/null ||
+  ' "$listening" 2>&1)" || die "$(grep -v '| Processing' <<<"$out")"$'\n'"unable to load $2"
+  docker exec "$1" timeout 10 bash -c "$listening" 2>/dev/null ||
     die "$1 is not listening on port 3128; see docker logs $1"
 }
 
@@ -834,7 +842,8 @@ run_app() {
           export DOCKERSAND_EGRESS="$2"
           shift
         else
-          export DOCKERSAND_EGRESS=permissive
+          # Keeps a profile from the environment, which can be stricter
+          case "${DOCKERSAND_EGRESS:-}" in '' | 0 | false) export DOCKERSAND_EGRESS=1 ;; esac
         fi
         shift
         ;;

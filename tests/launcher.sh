@@ -417,6 +417,8 @@ test_egress_profiles() {
   assert_profile "$src/share/dockersand/egress/agents.conf"
   expect_same_launch FAKE_EGRESS_PROXY=1 DOCKERSAND_EGRESS=agents
   expect_same_launch FAKE_EGRESS_PROXY=1 DOCKERSAND_EGRESS=permissive --egress agents test env
+  # Without a profile, the switch doesn't loosen the environment's
+  expect_same_launch FAKE_EGRESS_PROXY=1 DOCKERSAND_EGRESS=agents --egress test env
 
   mkdir -p "$user"
   touch "$user/agents.conf" "$user/mine.conf"
@@ -429,6 +431,11 @@ test_egress_profiles() {
   assert_arg dockersand-permissive-PID
   assert_arg mine
   rm -r "$user"
+  # The bundled profile could be looser than the one this hides
+  ln -s "$fixture/gone" "$user"
+  expect_rejected FAKE_EGRESS_PROXY=1 run --egress agents test
+  grep -Fq "cannot search $user" "$fixture/stderr" || fail 'missing profile directory diagnostic'
+  rm "$user"
 
   for profile in mine ../agents agents.conf yes; do
     expect_rejected DOCKERSAND_GIT_STRATEGY=clone DOCKERSAND_SESSION=badegress "DOCKERSAND_EGRESS=$profile" FAKE_EGRESS_PROXY=1 run test
@@ -487,8 +494,6 @@ test_opt_in_values() {
   local var value
   run_sandbox DOCKERSAND_EGRESS=1 FAKE_EGRESS_PROXY=1
   expect_same_launch DOCKERSAND_EGRESS=true FAKE_EGRESS_PROXY=1
-  # A switch replaces whatever the environment held
-  expect_same_launch DOCKERSAND_EGRESS=yes FAKE_EGRESS_PROXY=1 --egress test env
   run_sandbox
   for value in '' 0 false; do
     expect_same_launch "DOCKERSAND_EGRESS=$value" "DOCKERSAND_DIND=$value" "DOCKERSAND_SSH=$value" FAKE_EGRESS_PROXY=1
