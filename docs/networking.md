@@ -47,20 +47,16 @@ docker logs dockersand-egress-<profile> 2>&1 | grep DENIED
 docker pull ubuntu/squid && docker rm -fv dockersand-egress-<profile>
 ```
 
-### Inference on the host
-
-In your copy of the profile, set `host_ports` to the service's port and uncomment
-`http_access allow host_services host_ports`.
-
-For example, point your client at `http://host.docker.internal:9931/v1`. The client must use the HTTP proxy.
-Squid resolves the name to Docker's `host-gateway`, normally the host address on the default bridge (`docker0`).
-The service must listen on that address (not just `127.0.0.1`) and the host firewall must allow the connection from the
-proxy.
-
 ## Accessing the host
 
 Without `--egress`, the host is available as `host.docker.internal`. `--host-gateway <name>` changes the name, and
 `--host-gateway ''` removes it, but the host is still reachable by its IP.
+
+The bundled `--egress` profiles block the host. To allow a service on it, such as local inference, set `host_ports` to
+its port in [your copy of the profile](#your-own-profiles), and uncomment
+`http_access allow host_services host_ports`. It's then at `http://host.docker.internal:<port>`, for clients that use the
+HTTP proxy. The service must listen on the `docker0` address (not just `127.0.0.1`), and the host firewall must allow
+the connection.
 
 ## DNS
 

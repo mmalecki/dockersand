@@ -37,12 +37,11 @@ docker run --rm hello-world
 docker compose up --build
 ```
 
-This is a trade-off: nested containers don't get along with gVisor, so the sandbox uses `runc`, with `SYS_ADMIN`, the
-seccomp and AppArmor profiles disabled, and `/proc` and `/sys` unmasked. The host needs to allow unprivileged user
-namespaces and have `/dev/net/tun`.
+This is a trade-off: nested containers don't get along with gVisor, so the sandbox uses `runc`, with `SYS_ADMIN` added,
+seccomp and AppArmor disabled, and `/proc` and `/sys` unmasked. The host needs to allow unprivileged user namespaces
+and have `/dev/net/tun`.
 
-Images, containers and volumes are gone when the sandbox quits. Resource limits don't work. If the daemon doesn't start,
-check `/home/work/.docker/run/dockerd.log`.
+Images, containers and volumes are gone when the sandbox quits. Resource limits don't work.
 
 ## D-Bus
 
