@@ -1,28 +1,32 @@
 #!/usr/bin/env bash
-# Only on a disposable daemon: the launcher uses fixed proxy and network names.
+# Only on a disposable daemon: the launcher uses fixed proxy names.
 set -euo pipefail
 
 # shellcheck source=tests/lib.sh
 source "$(dirname "$0")/lib.sh"
-export TEST_IMAGE="${1:?expected the image built from tests/Dockerfile}"
-export COMPOSE_PROJECT_NAME="dockersand-test-$$"
-export COMPOSE_FILE="$fixture/proxy/docker-compose.yml"
-cp -R "$src/egress-proxy" "$fixture/proxy"
-mkdir "$repo"
+image="${1:?expected the image built from tests/Dockerfile}"
+profiles="$XDG_CONFIG_HOME/dockersand/egress"
+uplink="dockersand-test-uplink-$$"
+origin="dockersand-test-origin-$$"
+mkdir -p "$repo" "$profiles"
 cd "$repo"
 
+server_sandbox=""
 cleanup() {
-  docker compose down
+  [[ -z "$server_sandbox" ]] || { kill "$server_sandbox"; wait "$server_sandbox"; } || true
+  docker rm -fv dockersand-permissive dockersand-agents "$origin" >/dev/null 2>&1 || true
+  docker network ls -q --filter label=dockersand.proxy | xargs -r docker network rm >/dev/null || true
+  docker network rm "$uplink" >/dev/null 2>&1 || true
   rm -rf "$fixture"
 }
 
+# Runs "$@" in a sandbox using $profile
 client() {
-  "$launcher" run --egress "$TEST_IMAGE" "$@" </dev/null
+  "$launcher" run --egress "$profile" "$image" "$@" </dev/null
 }
 
-# Squid may not yet be listening when Compose returns.
 request() {
-  client curl -sS --max-time 5 --retry-connrefused --retry 5 --retry-max-time 15 "$@"
+  client curl -sS --max-time 5 "$@"
 }
 
 denied() {
@@ -41,7 +45,7 @@ unreachable() {
 }
 
 test_host_inference() (
-  local host network addresses url=http://host.docker.internal:9931/models
+  local host url=http://host.docker.internal:9931/models profile=permissive
   host="$(docker network inspect -f '{{(index .IPAM.Config 0).Gateway}}' bridge)"
   mkdir "$fixture/www"
   echo 'test model' >"$fixture/www/models"
@@ -49,19 +53,113 @@ test_host_inference() (
   server=$!
   trap 'kill "$server" || true' EXIT
   wait_for curl --noproxy '*' -fs -o /dev/null "http://$host:9931/models" || fail 'host fixture did not start'
-  docker compose up -d
-  network="$(docker network inspect -f '{{.Id}}' dockersand-internal)"
-  addresses="$(ip -o addr show dev "br-${network:0:12}")"
-  [[ -z "$addresses" ]] || fail "internal bridge has host addresses: $addresses"
   denied "$url"
 
-  sed -i 's/^# http_access allow host_services/http_access allow host_services/' "$fixture/proxy/squid.permissive.conf"
-  docker compose up -d --force-recreate
+  sed 's/^# http_access allow host_services/http_access allow host_services/' \
+    "$src/share/dockersand/egress/permissive.conf" >"$profiles/permissive.conf"
   [[ "$(request "$url")" == 'test model' ]] || fail 'host service unavailable through Squid'
   denied http://host.docker.internal:9932/models
   unreachable "http://$host:9931/models"
+  rm "$profiles/permissive.conf"
+  denied "$url"
   echo 'PASS: --egress allows host inference only through Squid and only when configured'
 )
+
+# Two sandboxes started together, with no proxy running yet
+test_sessions_share_a_proxy_but_no_network() {
+  local profile=permissive address network addresses server status
+  docker rm -fv dockersand-permissive >/dev/null 2>&1 || true
+  "$launcher" run --egress permissive "$image" \
+    sh -c 'hostname -i | tr " " "\n" | grep -F . >address; exec busybox httpd -f -p 8000' </dev/null &
+  server_sandbox=$!
+  request -o /dev/null http://10.0.0.1/ || fail 'concurrent launch failed'
+  wait_for test -s address || fail 'first sandbox did not start'
+  address="$(<address)"
+  [[ "$(docker ps -q --filter name=^dockersand-permissive$ | wc -l)" == 1 ]] || fail 'expected one proxy'
+
+  network="$(docker network ls -q --filter "name=^dockersand-permissive-$server_sandbox$")"
+  [[ -n "$network" ]] || fail 'no network for the first sandbox'
+  addresses="$(ip -o addr show dev "br-$network")"
+  [[ -z "$addresses" ]] || fail "sandbox bridge has host addresses: $addresses"
+  docker run --rm --network "$network" "$image" \
+    curl -s --retry-connrefused --retry 5 --max-time 3 -o /dev/null "http://$address:8000/" ||
+    fail 'the first sandbox is not listening'
+  unreachable "http://$address:8000/"
+  denied "http://$address:8000/"
+  # Or they could route through the proxy, given NET_ADMIN
+  [[ "$(docker exec dockersand-permissive cat /proc/sys/net/ipv4/ip_forward /proc/sys/net/ipv6/conf/all/forwarding)" == $'0\n0' ]] ||
+    fail 'the proxy forwards packets'
+
+  docker stop dockersand-permissive >/dev/null
+  request -o /dev/null http://10.0.0.1/ || fail 'launch with a stopped proxy failed'
+  server="$(docker ps -q --filter "network=$network" --filter "ancestor=$image")"
+  status="$(docker exec "$server" curl -s --max-time 5 -o /dev/null -w '%{http_code}' http://10.0.0.1/ || true)"
+  [[ "$status" == 403 ]] || fail "running sandbox lost the restarted proxy, got $status"
+
+  kill "$server_sandbox"
+  wait "$server_sandbox" || true
+  server_sandbox=""
+  request -o /dev/null http://10.0.0.1/
+  # Only the last launch's is left
+  [[ "$(docker network ls -q --filter label=dockersand.proxy=dockersand-permissive | wc -l)" == 1 ]] ||
+    fail 'networks of earlier sandboxes were not removed'
+  echo "PASS: sandboxes share a proxy, and keep it over a restart, but can't reach each other, and leave no networks behind"
+}
+
+test_broken_profile_is_not_loaded() {
+  local profile=permissive attempt
+  docker rm -fv dockersand-permissive >/dev/null
+  echo bogus >"$profiles/permissive.conf"
+  for attempt in 1 2; do
+    if request http://10.0.0.1/ 2>"$fixture/stderr"; then fail "launched with a broken profile ($attempt)"; fi
+    grep -Fq "unable to load $profiles/permissive.conf" "$fixture/stderr" || fail 'missing profile diagnostic'
+  done
+  rm "$profiles/permissive.conf"
+  denied http://10.0.0.1/
+  echo bogus >"$profiles/permissive.conf"
+  if client true 2>/dev/null; then fail 'reloaded a broken profile'; fi
+  rm "$profiles/permissive.conf"
+  denied http://10.0.0.1/
+  echo "PASS: a broken profile fails the launch, and doesn't replace the one in use"
+}
+
+# Documentation addresses stand in for public IPv4 and IPv6 destinations
+start_origin() {
+  docker network create --internal --ipv6 --subnet 192.0.2.0/24 --subnet 2001:db8:1::/64 "$uplink" >/dev/null
+  ssh-keygen -q -t ed25519 -N '' -f client
+  docker run -d --name "$origin" --user root --network "$uplink" --ip 192.0.2.10 --ip6 2001:db8:1::10 \
+    -e "CLIENT_KEY=$(<client.pub)" "$image" sh -ec '
+      mkdir -p /run/sshd /root/.ssh /www
+      echo "$CLIENT_KEY" >/root/.ssh/authorized_keys
+      ssh-keygen -A
+      git init -q --bare /repo.git
+      /usr/sbin/sshd
+      openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -noenc \
+        -subj /CN=github.com -keyout /key -out /cert
+      cd /www
+      echo "local origin" >marker.txt
+      busybox httpd -p 80
+      exec openssl s_server -accept 443 -cert /cert -key /key -quiet -WWW
+    ' >/dev/null
+  wait_for docker exec "$origin" sh -c 'nc -z 127.0.0.1 22 && nc -z 127.0.0.1 80 && nc -z 127.0.0.1 443' ||
+    fail 'origin did not start'
+}
+
+# Swaps the uplink of $profile's proxy for the origin's network, with no way out
+use_origin() {
+  local proxy="dockersand-$profile"
+  client true
+  docker network disconnect bridge "$proxy"
+  docker network connect "$uplink" "$proxy"
+  docker exec -i "$proxy" sh -c 'cat >>/etc/hosts && squid -k reconfigure -f /etc/squid/profile.conf 2>/dev/null' <<'HOSTS'
+192.0.2.10 github.com unlisted.test
+2001:db8:1::10 v6.github.com
+10.1.2.3 private.github.com
+10.1.2.4 ssh.github.com
+fd00::123 internal.github.com
+169.254.42.42 metadata.github.com
+HOSTS
+}
 
 # A missing route, DNS failure or a closed port isn't a proxy denial. curl
 # reports a failed CONNECT separately from the destination's HTTP response.
@@ -72,18 +170,16 @@ connect_denied() {
 }
 
 test_policy() {
-  local config="$1"
-  cp "$src/egress-proxy/$config" "$fixture/proxy/squid.permissive.conf"
-  docker compose up -d --force-recreate dockersand-egress-proxy
-  [[ "$(request http://github.com/marker.txt)" == 'local origin' ]] || fail "$config: HTTP"
-  [[ "$(request http://v6.github.com/marker.txt)" == 'local origin' ]] || fail "$config: IPv6"
-  [[ "$(request -k https://github.com/marker.txt)" == 'local origin' ]] || fail "$config: HTTPS CONNECT"
+  use_origin
+  [[ "$(request http://github.com/marker.txt)" == 'local origin' ]] || fail "$profile: HTTP"
+  [[ "$(request http://v6.github.com/marker.txt)" == 'local origin' ]] || fail "$profile: IPv6"
+  [[ "$(request -k https://github.com/marker.txt)" == 'local origin' ]] || fail "$profile: HTTPS CONNECT"
   # Keep the launcher's ProxyCommand. Only the test key and host key cache are local.
   client sh -ec '
-    export GIT_SSH_COMMAND="$GIT_SSH_COMMAND -i ./client -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=./known_hosts"
+    export GIT_SSH_COMMAND="$GIT_SSH_COMMAND -i ./client -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=./known_hosts.$1"
     git ls-remote ssh://root@github.com/repo.git
-  '
-  echo "PASS: $config allows HTTP, IPv6, HTTPS and Git over SSH through Squid"
+  ' sh "$profile"
+  echo "PASS: $profile allows HTTP, IPv6, HTTPS and Git over SSH through Squid"
 
   # Even allowlisted names must not resolve to private or link-local addresses.
   denied http://private.github.com/
@@ -91,26 +187,36 @@ test_policy() {
   denied http://metadata.github.com/
   connect_denied private.github.com:443
   connect_denied ssh.github.com:22
-  echo "PASS: $config denies private destinations, including CONNECT to allowlisted names"
+  echo "PASS: $profile denies private destinations, including CONNECT to allowlisted names"
+}
+
+test_permissive_policy() {
+  local profile=permissive
+  test_policy
+  [[ "$(request -k https://unlisted.test/marker.txt)" == 'local origin' ]] || fail 'unlisted public name denied'
+  unreachable http://192.0.2.10/marker.txt
+  unreachable 'http://[2001:db8:1::10]/marker.txt'
+  echo 'PASS: unlisted public destinations work through permissive, not directly'
+}
+
+test_agents_policy() {
+  local profile=agents
+  test_policy
+  denied http://unlisted.test/
+  connect_denied unlisted.test:443
+  connect_denied v6.github.com:22
+  connect_denied github.com:8443
+  echo 'PASS: agents denies unlisted destinations and CONNECT ports'
 }
 
 test_host_inference
-docker compose down
-# Replace the uplink, not the sandbox network. Neither network has a route out.
-export COMPOSE_FILE="$COMPOSE_FILE:$src/tests/egress.yml"
-ssh-keygen -q -t ed25519 -N '' -f client
-cp client.pub "$fixture/proxy/"
-docker compose up --wait --wait-timeout 30 origin
-
-test_policy squid.permissive.conf
-[[ "$(request -k https://unlisted.test/marker.txt)" == 'local origin' ]] || fail 'unlisted public name denied'
-unreachable http://192.0.2.10/marker.txt
-unreachable 'http://[2001:db8:1::10]/marker.txt'
-echo 'PASS: unlisted public destinations work through permissive Squid, not directly'
-
-test_policy squid.conf
-denied http://unlisted.test/
-connect_denied unlisted.test:443
-connect_denied v6.github.com:22
-connect_denied github.com:8443
-echo 'PASS: strict Squid denies unlisted destinations and CONNECT ports'
+test_sessions_share_a_proxy_but_no_network
+test_broken_profile_is_not_loaded
+start_origin
+# Each has its own proxy
+test_permissive_policy &
+permissive=$!
+test_agents_policy &
+agents=$!
+wait "$permissive"
+wait "$agents"

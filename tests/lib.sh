@@ -66,15 +66,18 @@ if [[ "$1 $2" == 'container ls' ]]; then
   echo "${FAKE_DOCKER_NAMES:-}"
   exit 0
 fi
-if [[ "$1" == inspect && "${FAKE_EGRESS_PROXY:-}" == 1 ]]; then
-  case "$3" in
-    '{{.State.Running}}') echo true ;;
-    *) echo 172.30.0.2 ;;
+# A running egress proxy. Without it, starting one fails.
+if [[ "$1" != run && "${FAKE_EGRESS_PROXY:-}" == 1 ]]; then
+  case "$1 $3" in
+    'inspect {{.State.Running}}') echo true ;;
+    inspect*) echo 172.30.0.2 ;;
+    cp*.conf) echo "$3" >"$FAKE_DOCKER_ARGS_FILE.profile" ;;
   esac
   exit 0
 fi
-if [[ "$1" == run ]]; then
-  printf '%s\0' "$@" >"$FAKE_DOCKER_ARGS_FILE"
+if [[ "$1" == run && "$2" != -d ]]; then
+  # Egress networks end in the launcher's PID, which exec keeps
+  printf '%s\0' "${@/%-$$/-PID}" >"$FAKE_DOCKER_ARGS_FILE"
   printf '%s' "${GH_TOKEN-unset}" >"$FAKE_DOCKER_ARGS_FILE.gh-token"
   printf '%s' "$PATH" >"$FAKE_DOCKER_ARGS_FILE.path"
   # Stay up, as a sandbox would, until the test removes the hold file

@@ -11,7 +11,7 @@ If a session is starting or running, another launch of the same name in the same
 run at the same time.
 
 The session name selects the files, not the launch options. The printed resume command repeats `-i`, `-t` and
-`--egress` when in use. Pass any other options you need again.
+`--egress <profile>` when in use. Pass any other options you need again.
 
 ## Getting work out
 

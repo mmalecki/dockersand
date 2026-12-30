@@ -10,12 +10,12 @@ all:
 # After uninstall, so that a file no longer in the checkout doesn't stay
 install: uninstall
 	install -d "$(DESTDIR)$(PREFIX)/bin" "$(DESTDIR)$(PREFIX)/libexec/dockersand/hooks" \
-		"$(DESTDIR)$(PREFIX)/share/dockersand/dockerfiles" "$(DESTDIR)$(PREFIX)/share/dockersand/egress-proxy"
+		"$(DESTDIR)$(PREFIX)/share/dockersand/dockerfiles" "$(DESTDIR)$(PREFIX)/share/dockersand/egress"
 	install -m 755 bin/dockersand "$(DESTDIR)$(PREFIX)/bin/dockersand"
 	install -m 644 libexec/dockersand/agent.bash "$(DESTDIR)$(PREFIX)/libexec/dockersand"
 	install -m 755 libexec/dockersand/hooks/* "$(DESTDIR)$(PREFIX)/libexec/dockersand/hooks"
 	install -m 644 dockerfiles/* "$(DESTDIR)$(PREFIX)/share/dockersand/dockerfiles"
-	install -m 644 egress-proxy/* "$(DESTDIR)$(PREFIX)/share/dockersand/egress-proxy"
+	install -m 644 share/dockersand/egress/* "$(DESTDIR)$(PREFIX)/share/dockersand/egress"
 
 uninstall:
 	rm -f "$(DESTDIR)$(PREFIX)/bin/dockersand"
