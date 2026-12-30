@@ -655,11 +655,13 @@ start_proxy() {
   if ! docker start "$1" >/dev/null 2>&1; then
     docker rm -fv "$1" >/dev/null 2>&1 || true
     # It's on the network of every sandbox using it. With forwarding on, as is
-    # Docker's default, they could reach each other by routing through it.
+    # Docker's default, they could reach each other by routing through it. With
+    # accept_ra, one could announce itself as the router for all IPv6 traffic.
     # It waits for the profile, as the image's own configuration is open.
     docker run -d --name "$1" --restart on-failure \
       --add-host host.docker.internal:host-gateway \
       --sysctl net.ipv4.ip_forward=0 --sysctl net.ipv6.conf.all.forwarding=0 \
+      --sysctl net.ipv6.conf.default.accept_ra=0 \
       --entrypoint sh ubuntu/squid -c '
         until [ -e /etc/squid/profile.conf ]; do sleep 0.1; done
         exec entrypoint.sh -f /etc/squid/profile.conf -NYC

@@ -75,6 +75,7 @@ test_network_does_not_reach_the_host() (
   client true
   network="$(docker network ls -q --filter label=dockersand.proxy=dockersand-permissive)"
   addresses="$(ip -o addr show dev "dm-$network" | awk '{ sub("/.*", "", $4); print $4 }')"
+  [[ -n "$addresses" ]] || fail 'the host has no address to test'
   for address in $addresses; do
     wait_for curl -gs -o /dev/null "http://[$address%25dm-$network]:9932/" || fail "host service is not listening on $address"
     if docker run --rm --network "$network" "$image" curl -gs --max-time 3 -o /dev/null "http://[$address%25eth0]:9932/"; then
@@ -86,7 +87,7 @@ test_network_does_not_reach_the_host() (
 
 # Two sandboxes started together, with no proxy running yet
 test_sessions_share_a_proxy_but_no_network() {
-  local profile=permissive address network server status
+  local profile=permissive address network other server status
   docker rm -fv dockersand-permissive >/dev/null 2>&1 || true
   "$launcher" run --egress permissive "$image" \
     sh -c 'hostname -i | tr " " "\n" | grep -F . >address; exec busybox httpd -f -p 8000' </dev/null &
@@ -103,6 +104,14 @@ test_sessions_share_a_proxy_but_no_network() {
     fail 'the first sandbox is not listening'
   unreachable "http://$address:8000/"
   denied "http://$address:8000/"
+  other="$(docker network ls -q --filter label=dockersand.proxy=dockersand-permissive | grep -vx "$network")"
+  if docker run --rm --user root --cap-add NET_ADMIN --network "$other" "$image" \
+    sh -ec 'ip route add "$1" dev eth0; curl -s --max-time 3 -o /dev/null "http://$1:8000/"' sh "$address"; then
+    fail "sandboxes' networks are connected"
+  fi
+  # Or one could become the IPv6 router of the proxy, and so of all the others
+  [[ "$(docker exec dockersand-permissive sh -c 'sort -u /proc/sys/net/ipv6/conf/eth*/accept_ra')" == 0 ]] ||
+    fail 'the proxy accepts router advertisements'
   # Or they could route through the proxy, given NET_ADMIN
   [[ "$(docker exec dockersand-permissive cat /proc/sys/net/ipv4/ip_forward /proc/sys/net/ipv6/conf/all/forwarding)" == $'0\n0' ]] ||
     fail 'the proxy forwards packets'
