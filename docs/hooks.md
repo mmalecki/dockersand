@@ -52,6 +52,5 @@ printf 'PARALLEL_API_KEY=%s\n' "${key%%$'\n'*}" >>"$DOCKERSAND_ENV_FILE"
 Docker reads one variable per line, so this takes just the first line of the `pass` entry. A failed lookup stops the
 launch. Don't also print `-e PARALLEL_API_KEY`: explicit `-e` arguments take precedence over the file.
 
-Hooks in the same launch share the file. It's unlinked before any hook runs and isn't saved with the session.
-`dockersand hook pi` on its own runs the hook with the file set to `/dev/null`. The sandbox and anyone who can run
-`docker inspect` on the container can still read its environment.
+The file isn't saved with the session. `dockersand hook pi` on its own runs the hook with it set to `/dev/null`. The
+sandbox and anyone who can run `docker inspect` on the container can still read its environment.

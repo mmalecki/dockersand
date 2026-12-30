@@ -17,8 +17,8 @@ docker pull ghcr.io/mmalecki/dockersand/codex
 docker tag ghcr.io/mmalecki/dockersand/codex codex
 ```
 
-Most dependencies aren't pinned due to maintenance cost. Supply your own if that's not acceptable to you,
-`dockersand` will work with any Docker image.
+Most dependencies aren't pinned due to maintenance cost. If that's not acceptable to you, supply your own.
+`dockersand` works with any Docker image.
 
 ## Building
 
@@ -66,8 +66,8 @@ statistics and CrUX lookups (which send URLs to Google) are turned off.
 ## Hardware
 
 The `-hardware` images add [text-to-cad](https://github.com/earthtojake/text-to-cad)'s `cad` command, Xvfb for headless
-rendering, KiCad (including `kicad-cli`, symbols and footprints) and ngspice for circuit simulation. `cad` uses a
-uv-managed Python 3.14 and has automatic updates and telemetry turned off.
+rendering, KiCad (including `kicad-cli`, symbols and footprints) and ngspice for circuit simulation. `cad` has
+automatic updates and telemetry turned off.
 
 ```sh
 docker buildx bake bash-hardware
@@ -84,9 +84,3 @@ This needs access to the remote, so pass `--ssh` if it's an SSH one. If the boot
 it would create an empty database that can't be merged with the remote's. A failed pull is only a warning.
 
 `DOCKERSAND_BEADS=0`, set inside the sandbox (for example with `-e DOCKERSAND_BEADS=0`), turns both off.
-
-If you already have an empty database in a session, move it aside and bootstrap again:
-
-```sh
-mv .beads/embeddeddolt .beads/embeddeddolt.empty && bd bootstrap
-```

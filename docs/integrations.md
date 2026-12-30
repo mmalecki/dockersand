@@ -41,8 +41,7 @@ This is a trade-off: nested containers don't get along with gVisor, so the sandb
 seccomp and AppArmor disabled, and `/proc` and `/sys` unmasked. The host needs to allow unprivileged user namespaces
 and have `/dev/net/tun`.
 
-Images, containers and volumes are gone when the sandbox quits. Resource limits don't work. If the daemon doesn't start,
-check `/home/work/.docker/run/dockerd.log`.
+Images, containers and volumes are gone when the sandbox quits. Resource limits don't work.
 
 ## D-Bus
 

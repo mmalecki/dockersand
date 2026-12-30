@@ -5,10 +5,10 @@ In a Git repository, the sandbox works in a clone of its own, so it can't touch 
 new one).
 
 The clone starts at your current HEAD, with your local branches, remote-tracking branches, tags and remotes.
-It doesn't have uncommitted changes, stashes or untracked files. Resuming a session doesn't update its branches.
+It doesn't have uncommitted changes, stashes or untracked files. Resuming a session doesn't update its branches or
+remote URLs.
 
-If a session is starting or running, another launch of the same name in the same checkout fails. Other sessions can
-run at the same time.
+A session can only run once at a time.
 
 The session name selects the files, not the launch options. The printed resume command repeats `-i`, `-t` and
 `--egress <profile>` when in use. Pass any other options you need again.
@@ -23,8 +23,6 @@ git fetch ~/.local/state/dockersand/sessions/<checkout>/<session>/repos/<repo-na
 ```
 
 Don't run git inside of that directory, since the sandbox controls the hooks and config there.
-
-Keep in mind that the clone only protects your working copy. With `--ssh`, the sandbox can push to your remotes.
 
 ## Copying files in
 
@@ -55,15 +53,14 @@ heavily, since the saved one is a mount from the host.
 
 ## Listing
 
-`dockersand sessions list` prints each session's name, state, creation time, directory, container name and command. The
-state is Docker's (`running`, `paused`), `idle` if there's no container, or `unknown` if Docker couldn't be reached.
+`dockersand sessions list` lists the sessions of all your checkouts. The state is Docker's (`running`, `paused`), `idle`
+if there's no container, or `unknown` if Docker couldn't be reached.
 
 ## Remotes and identity
 
 The clone gets all the fetch and push URLs of your remotes, with `insteadOf` and `pushInsteadOf` rules already applied,
 since your gitconfig isn't mounted. If a URL contains a password or token, the clone keeps it in `.git/config` even
-after you remove it on the host. Resuming a session doesn't update the URLs. Use a Git credential helper on the host
-instead of putting credentials in URLs.
+after you remove it on the host. Use a Git credential helper on the host instead of putting credentials in URLs.
 
 Commits use the name and email Git resolves in your checkout, including conditional includes and `GIT_AUTHOR_*` and
 `GIT_COMMITTER_*` variables.
@@ -75,4 +72,4 @@ Commits use the name and email Git resolves in your checkout, including conditio
 `.git` points outside of the mount.
 
 If Git can't find the repository root, dockersand mounts the current directory by default unless it finds a `.git`
-entry here or in a parent directory. In that case, fix the checkout or use `--git-strategy mount` explicitly.
+entry there or in a parent directory. In that case, fix the checkout or use `--git-strategy mount` explicitly.
