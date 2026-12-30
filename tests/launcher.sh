@@ -361,9 +361,9 @@ test_invalid_ports_rejected() {
   expect_rejected DOCKERSAND_GIT_STRATEGY=clone DOCKERSAND_SESSION=badport run -p bad test
   [[ ! -e "$XDG_STATE_HOME/dockersand/sessions/$checkout_name/badport" ]] ||
     fail 'invalid port left a session behind'
-  expect_rejected FAKE_EGRESS_PROXY=1 run --egress permissive -p 80 test
-  grep -Fq "DOCKERSAND_PUBLISH doesn't work with DOCKERSAND_EGRESS" "$fixture/stderr" || fail 'missing egress diagnostic'
-  echo 'PASS: invalid ports and publishing with egress filtering are rejected'
+  expect_rejected FAKE_EGRESS_PROXY=1 run --egress permissive -p 53/udp test
+  grep -Fq 'only TCP works with DOCKERSAND_EGRESS' "$fixture/stderr" || fail 'missing egress diagnostic'
+  echo 'PASS: invalid ports, and UDP ones with egress filtering, are rejected'
 }
 
 test_dns_switch_overrides_environment() {

@@ -106,6 +106,38 @@ test_sessions_share_a_proxy_but_no_network() {
   echo "PASS: sandboxes share a proxy, and keep it over a restart, but can't reach each other, and leave no networks behind"
 }
 
+test_published_port() {
+  local profile=permissive network address
+  "$launcher" run --egress permissive -p 18000:8000 -p 18001-18002:8001-8002/tcp "$image" \
+    sh -c 'echo published >marker.txt; exec busybox httpd -f -p 8002' </dev/null &
+  server_sandbox=$!
+  network="dockersand-permissive-$server_sandbox"
+  wait_for curl --noproxy '*' -fs -o /dev/null http://127.0.0.1:18002/marker.txt || fail 'published port is not reachable'
+  [[ "$(docker port "$network" 8002)" == 127.0.0.1:18002 ]] || fail 'published beyond loopback'
+
+  # The other sandbox can't get in through the forwarder, on either network
+  for address in $(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' "$network"); do
+    unreachable "http://$address:8002/marker.txt"
+    denied "http://$address:8002/marker.txt"
+  done
+  [[ "$(docker exec "$network" cat /proc/sys/net/ipv4/ip_forward /proc/sys/net/ipv6/conf/all/forwarding)" == $'0\n0' ]] ||
+    fail 'the forwarder forwards packets'
+  if "$launcher" run --egress permissive -p 18000:8000 "$image" true </dev/null 2>"$fixture/stderr"; then
+    fail 'launched with a taken port'
+  fi
+  grep -Fq 'port is already allocated' "$fixture/stderr" || fail 'missing taken port diagnostic'
+  if "$launcher" run --egress permissive -p 8000 localhost:1/missing </dev/null 2>/dev/null; then
+    fail 'launched a missing image'
+  fi
+
+  kill "$server_sandbox"
+  wait "$server_sandbox" || true
+  server_sandbox=""
+  # shellcheck disable=SC2016  # Expanded by the inner shell
+  wait_for sh -c '[ -z "$(docker ps -aq --filter ancestor=alpine/socat)" ]' || fail 'a forwarder was left behind'
+  echo 'PASS: -p works with --egress, for the host only, until the sandbox quits'
+}
+
 test_broken_profile_is_not_loaded() {
   local profile=permissive attempt
   docker rm -fv dockersand-permissive >/dev/null
@@ -211,6 +243,7 @@ test_agents_policy() {
 
 test_host_inference
 test_sessions_share_a_proxy_but_no_network
+test_published_port
 test_broken_profile_is_not_loaded
 start_origin
 # Each has its own proxy

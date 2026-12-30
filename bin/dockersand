@@ -33,10 +33,11 @@ trap cleanup_failed_launch EXIT
 # Arguments for docker run, collected by run_app and the functions it calls.
 # They also share app, the repo variables that resolve_repo sets, the
 # mount_src and mount_dst of the project mount, io_flags: i for -i and t for
-# -t, for each given, and copies: the --cp files.
+# -t, for each given, copies: the --cp files, and published: the -p specs.
 sandbox_args=()
 io_flags=""
 copies=()
+published=()
 
 die() {
   echo "$*" >&2
@@ -693,6 +694,8 @@ remove_stale_networks() {
     pid="${network##*-}"
     # One with our own PID is from an earlier process
     [[ "$pid" == "$$" || ! -d "/proc/$pid" ]] || continue
+    # Only there if the launcher was killed before attaching to it
+    docker rm -f "$network" >/dev/null 2>&1 || true
     # A container can outlive its docker client
     [[ -z "$(docker network inspect -f "{{range .Containers}}{{if ne .Name \"$1\"}}{{.Name}}{{end}}{{end}}" "$network")" ]] || continue
     docker network disconnect -f "$network" "$1" 2>/dev/null || true
@@ -700,11 +703,47 @@ remove_stale_networks() {
   done
 }
 
+# Publishes ports of the sandbox on $1, its internal network. Docker silently
+# ignores ports published on those, so a container that's also on the default
+# bridge forwards them.
+start_forwarder() {
+  local spec range
+  local -a ports=() publish=()
+  for spec in "${published[@]}"; do
+    publish+=(-p "$spec")
+    range="${spec##*:}"
+    range="${range%/tcp}"
+    mapfile -t -O "${#ports[@]}" ports < <(seq "${range%-*}" "${range#*-}")
+  done
+  # With forwarding on, the sandbox could get out by routing through it.
+  # -t: socat otherwise drops replies 0.5s after the client is done sending.
+  docker create -i --rm --name "$1" "${publish[@]}" \
+    --sysctl net.ipv4.ip_forward=0 --sysctl net.ipv6.conf.all.forwarding=0 \
+    --cap-drop ALL --security-opt no-new-privileges --user nobody \
+    --entrypoint sh alpine/socat -c '
+      for port; do
+        socat -t 3600 "TCP-LISTEN:$port,fork" "TCP4:sandbox:$port" &
+      done
+      exec cat
+    ' sh "${ports[@]}" >/dev/null || die "unable to create the port forwarder"
+  docker network connect "$1" "$1"
+  docker start "$1" >/dev/null || die "unable to publish ports"
+  # It quits when its stdin closes. exec keeps the pipe open for docker run, so
+  # that's when the sandbox quits, or the launch fails. Not {fd}: run_app has
+  # env_fd closed here, so that would take its number, and be closed when bash
+  # restores it. setsid because a Ctrl-C is for the sandbox.
+  exec 9> >(
+    if [[ -n "$session_lock" ]]; then exec {session_lock}>&-; fi
+    exec setsid docker attach "$1" >/dev/null 2>&1
+  )
+  docker port "$1" >&2
+}
+
 # DOCKERSAND_EGRESS: the sandbox gets a network of its own, with just the
 # profile's proxy on it, so that sandboxes sharing the proxy can't reach each
-# other
+# other. Also publishes its ports, which depends on the network.
 network_args() {
-  local proxy network lock proxy_ip proxy_url host_gateway
+  local proxy network lock proxy_ip proxy_url host_gateway spec
   if [[ -n "$DOCKERSAND_EGRESS" ]]; then
     proxy="dockersand-$DOCKERSAND_EGRESS"
     network="$proxy-$$"
@@ -734,7 +773,12 @@ network_args() {
       # ssh ignores HTTP proxies, so tunnel git's ssh through CONNECT
       -e "GIT_SSH_COMMAND=ssh -o ProxyCommand='nc -X connect -x $proxy_ip:3128 %h %p'"
     )
+    if (( ${#published[@]} )); then
+      start_forwarder "$network"
+      sandbox_args+=(--network-alias sandbox)
+    fi
   else
+    for spec in "${published[@]}"; do sandbox_args+=(-p "$spec"); done
     # DOCKERSAND_HOST_GATEWAY names the host inside the sandbox (empty disables).
     # With egress filtering, the proxy resolves host.docker.internal instead.
     host_gateway="${DOCKERSAND_HOST_GATEWAY-host.docker.internal}"
@@ -750,21 +794,16 @@ publish_args() {
   local spec port='[0-9]+(-[0-9]+)?' proto='(/(tcp|udp|sctp))?'
   local -a specs
   read -ra specs <<<"${DOCKERSAND_PUBLISH:-}"
-  (( ${#specs[@]} )) || return 0
-  # The internal network has no route to the host; Docker silently ignores
-  # ports published on it
-  if [[ -n "$DOCKERSAND_EGRESS" ]]; then
-    die "DOCKERSAND_PUBLISH doesn't work with DOCKERSAND_EGRESS"
-  fi
+  [[ -z "$DOCKERSAND_EGRESS" ]] || proto='(/tcp)?'
   for spec in "${specs[@]}"; do
     if [[ "$spec" =~ ^$port$proto$ ]]; then
       spec="127.0.0.1::$spec"
     elif [[ "$spec" =~ ^$port:$port$proto$ ]]; then
       spec="127.0.0.1:$spec"
     elif [[ ! "$spec" =~ ^(\[[0-9A-Fa-f:.]+\]|[0-9.]+):($port)?:$port$proto$ ]]; then
-      die "invalid port to publish: $spec"
+      die "invalid port to publish: $spec${DOCKERSAND_EGRESS:+ (only TCP works with DOCKERSAND_EGRESS)}"
     fi
-    sandbox_args+=(-p "$spec")
+    published+=("$spec")
   done
 }
 

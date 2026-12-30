@@ -76,7 +76,10 @@ dockersand run -p 3000 -p 8080:80 <app>
 
 Unlike in `docker run`, ports are only published on `127.0.0.1`, unless you name another address
 (`-p 0.0.0.0:8080:80`). A spec with just the sandbox's port gets a random one on the host, which
-`docker port <container>` shows. Publishing doesn't work with `--egress`.
+`docker port <container>` shows.
+
+With `--egress`, a second container (`alpine/socat`) forwards the ports to the sandbox, and quits along with it. The
+launcher prints their addresses. Only TCP ports work.
 
 `DOCKERSAND_PUBLISH` and `DOCKERSAND_DNS` take multiple values separated by spaces. Options replace them rather than add
 to them.
