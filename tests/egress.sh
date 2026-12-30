@@ -14,7 +14,7 @@ cd "$repo"
 server_sandbox=""
 cleanup() {
   [[ -z "$server_sandbox" ]] || { kill "$server_sandbox"; wait "$server_sandbox"; } || true
-  docker rm -fv dockersand-permissive dockersand-agents "$origin" >/dev/null 2>&1 || true
+  docker rm -fv dockersand-egress-permissive dockersand-egress-agents "$origin" >/dev/null 2>&1 || true
   docker network ls -q --filter label=dockersand.proxy | xargs -r docker network rm >/dev/null || true
   docker network rm "$uplink" >/dev/null 2>&1 || true
   rm -rf "$fixture"
@@ -65,32 +65,58 @@ test_host_inference() (
   echo 'PASS: --egress allows host inference only through Squid and only when configured'
 )
 
+# The host's end of a sandbox's network has a link-local address. From a
+# container without gVisor, as that has its own network stack.
+test_network_does_not_reach_the_host() (
+  local profile=permissive network addresses address
+  python3 -m http.server 9932 --bind :: --directory "$fixture" >/dev/null 2>&1 &
+  server=$!
+  trap 'kill "$server" || true' EXIT
+  client true
+  network="$(docker network ls -q --filter label=dockersand.proxy=dockersand-egress-permissive)"
+  addresses="$(ip -o addr show dev "dm-$network" | awk '{ sub("/.*", "", $4); print $4 }')"
+  [[ -n "$addresses" ]] || fail 'the host has no address to test'
+  for address in $addresses; do
+    wait_for curl -gs -o /dev/null "http://[$address%25dm-$network]:9932/" || fail "host service is not listening on $address"
+    if docker run --rm --network "$network" "$image" curl -gs --max-time 3 -o /dev/null "http://[$address%25eth0]:9932/"; then
+      fail "host service reachable on $address"
+    fi
+  done
+  echo "PASS: the host isn't reachable from a sandbox's network"
+)
+
 # Two sandboxes started together, with no proxy running yet
 test_sessions_share_a_proxy_but_no_network() {
-  local profile=permissive address network addresses server status
-  docker rm -fv dockersand-permissive >/dev/null 2>&1 || true
+  local profile=permissive address network other server status
+  docker rm -fv dockersand-egress-permissive >/dev/null 2>&1 || true
   "$launcher" run --egress permissive "$image" \
     sh -c 'hostname -i | tr " " "\n" | grep -F . >address; exec busybox httpd -f -p 8000' </dev/null &
   server_sandbox=$!
   request -o /dev/null http://10.0.0.1/ || fail 'concurrent launch failed'
   wait_for test -s address || fail 'first sandbox did not start'
   address="$(<address)"
-  [[ "$(docker ps -q --filter name=^dockersand-permissive$ | wc -l)" == 1 ]] || fail 'expected one proxy'
+  [[ "$(docker ps -q --filter name=^dockersand-egress-permissive$ | wc -l)" == 1 ]] || fail 'expected one proxy'
 
-  network="$(docker network ls -q --filter "name=^dockersand-permissive-$server_sandbox$")"
+  network="$(docker network ls -q --filter "name=^dockersand-egress-permissive-$server_sandbox$")"
   [[ -n "$network" ]] || fail 'no network for the first sandbox'
-  addresses="$(ip -o addr show dev "br-$network")"
-  [[ -z "$addresses" ]] || fail "sandbox bridge has host addresses: $addresses"
   docker run --rm --network "$network" "$image" \
     curl -s --retry-connrefused --retry 5 --max-time 3 -o /dev/null "http://$address:8000/" ||
     fail 'the first sandbox is not listening'
   unreachable "http://$address:8000/"
   denied "http://$address:8000/"
+  other="$(docker network ls -q --filter label=dockersand.proxy=dockersand-egress-permissive | grep -vx "$network")"
+  if docker run --rm --user root --cap-add NET_ADMIN --network "$other" "$image" \
+    sh -ec 'ip route add "$1" dev eth0; curl -s --max-time 3 -o /dev/null "http://$1:8000/"' sh "$address"; then
+    fail "sandboxes' networks are connected"
+  fi
+  # Or one could become the IPv6 router of the proxy, and so of all the others
+  [[ "$(docker exec dockersand-egress-permissive sh -c 'sort -u /proc/sys/net/ipv6/conf/eth*/accept_ra')" == 0 ]] ||
+    fail 'the proxy accepts router advertisements'
   # Or they could route through the proxy, given NET_ADMIN
-  [[ "$(docker exec dockersand-permissive cat /proc/sys/net/ipv4/ip_forward /proc/sys/net/ipv6/conf/all/forwarding)" == $'0\n0' ]] ||
+  [[ "$(docker exec dockersand-egress-permissive cat /proc/sys/net/ipv4/ip_forward /proc/sys/net/ipv6/conf/all/forwarding)" == $'0\n0' ]] ||
     fail 'the proxy forwards packets'
 
-  docker stop dockersand-permissive >/dev/null
+  docker stop dockersand-egress-permissive >/dev/null
   request -o /dev/null http://10.0.0.1/ || fail 'launch with a stopped proxy failed'
   server="$(docker ps -q --filter "network=$network" --filter "ancestor=$image")"
   status="$(docker exec "$server" curl -s --max-time 5 -o /dev/null -w '%{http_code}' http://10.0.0.1/ || true)"
@@ -101,7 +127,7 @@ test_sessions_share_a_proxy_but_no_network() {
   server_sandbox=""
   request -o /dev/null http://10.0.0.1/
   # Only the last launch's is left
-  [[ "$(docker network ls -q --filter label=dockersand.proxy=dockersand-permissive | wc -l)" == 1 ]] ||
+  [[ "$(docker network ls -q --filter label=dockersand.proxy=dockersand-egress-permissive | wc -l)" == 1 ]] ||
     fail 'networks of earlier sandboxes were not removed'
   echo "PASS: sandboxes share a proxy, and keep it over a restart, but can't reach each other, and leave no networks behind"
 }
@@ -111,7 +137,7 @@ test_published_port() {
   "$launcher" run --egress permissive -p 18000:8000 -p 18001-18002:8001-8002/tcp "$image" \
     sh -c 'echo published >marker.txt; exec busybox httpd -f -p 8002' </dev/null &
   server_sandbox=$!
-  network="dockersand-permissive-$server_sandbox"
+  network="dockersand-egress-permissive-$server_sandbox"
   wait_for curl --noproxy '*' -fs -o /dev/null http://127.0.0.1:18002/marker.txt || fail 'published port is not reachable'
   [[ "$(docker port "$network" 8002)" == 127.0.0.1:18002 ]] || fail 'published beyond loopback'
 
@@ -140,7 +166,7 @@ test_published_port() {
 
 test_broken_profile_is_not_loaded() {
   local profile=permissive attempt
-  docker rm -fv dockersand-permissive >/dev/null
+  docker rm -fv dockersand-egress-permissive >/dev/null
   echo bogus >"$profiles/permissive.conf"
   for attempt in 1 2; do
     if request http://10.0.0.1/ 2>"$fixture/stderr"; then fail "launched with a broken profile ($attempt)"; fi
@@ -179,7 +205,7 @@ start_origin() {
 
 # Swaps the uplink of $profile's proxy for the origin's network, with no way out
 use_origin() {
-  local proxy="dockersand-$profile"
+  local proxy="dockersand-egress-$profile"
   client true
   docker network disconnect bridge "$proxy"
   docker network connect "$uplink" "$proxy"
@@ -242,6 +268,7 @@ test_agents_policy() {
 }
 
 test_host_inference
+test_network_does_not_reach_the_host
 test_sessions_share_a_proxy_but_no_network
 test_published_port
 test_broken_profile_is_not_loaded

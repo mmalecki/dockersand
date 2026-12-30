@@ -14,9 +14,9 @@ These tests need no Docker daemon, they run against a fake `docker`:
 * unprivileged user namespaces
 * `ssh-agent`, `ssh-keygen`, `curl`, `dbus-daemon` and `dbus-send`
 
-On a disposable Linux Docker daemon, `bash tests/live.sh --egress` also runs `tests/egress.sh`. It tests host
-inference, isolation between sandboxes, and both bundled profiles against local HTTP, HTTPS and SSH servers. It needs
-rootful Docker Engine 29+ and Python 3, and replaces the `dockersand-permissive` and `dockersand-agents` proxies.
+On a disposable Linux Docker daemon, `bash tests/live.sh --egress` also runs `tests/egress.sh`. It tests host inference,
+isolation between sandboxes, and both bundled profiles against local HTTP, HTTPS and SSH servers. It needs rootful
+Docker Engine 29+ and Python 3, and replaces the `dockersand-egress-permissive` and `dockersand-egress-agents` proxies.
 
 ## Images
 

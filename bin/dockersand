@@ -655,11 +655,13 @@ start_proxy() {
   if ! docker start "$1" >/dev/null 2>&1; then
     docker rm -fv "$1" >/dev/null 2>&1 || true
     # It's on the network of every sandbox using it. With forwarding on, as is
-    # Docker's default, they could reach each other by routing through it.
+    # Docker's default, they could reach each other by routing through it. With
+    # accept_ra, one could announce itself as the router for all IPv6 traffic.
     # It waits for the profile, as the image's own configuration is open.
     docker run -d --name "$1" --restart on-failure \
       --add-host host.docker.internal:host-gateway \
       --sysctl net.ipv4.ip_forward=0 --sysctl net.ipv6.conf.all.forwarding=0 \
+      --sysctl net.ipv6.conf.default.accept_ra=0 \
       --entrypoint sh ubuntu/squid -c '
         until [ -e /etc/squid/profile.conf ]; do sleep 0.1; done
         exec entrypoint.sh -f /etc/squid/profile.conf -NYC
@@ -745,18 +747,18 @@ start_forwarder() {
 network_args() {
   local proxy network lock proxy_ip proxy_url host_gateway spec
   if [[ -n "$DOCKERSAND_EGRESS" ]]; then
-    proxy="dockersand-$DOCKERSAND_EGRESS"
+    proxy="dockersand-egress-$DOCKERSAND_EGRESS"
     network="$proxy-$$"
     mkdir -p "$state/locks"
     exec {lock}>>"$state/locks/egress"
     flock "$lock"
     start_proxy "$proxy" "$(egress_profile "$DOCKERSAND_EGRESS")"
     remove_stale_networks "$proxy"
-    # internal alone leaves host services reachable on the bridge. Docker
-    # picks the subnet. It would run out after some 30 of the default size.
-    docker network create --internal --ipv6 --subnet 0.0.0.0/28 \
-      -o com.docker.network.bridge.gateway_mode_ipv4=isolated \
-      -o com.docker.network.bridge.gateway_mode_ipv6=isolated \
+    # Not a bridge: the host has an address on it, which leaves its services
+    # reachable, and without one, firewalls with a strict reverse path check
+    # drop all traffic. Docker picks the subnet. It would run out after some 30
+    # of the default size.
+    docker network create -d macvlan --internal --ipv6 --subnet 0.0.0.0/28 \
       --label "dockersand.proxy=$proxy" "$network" >/dev/null || die "unable to create network $network"
     docker network connect "$network" "$proxy"
     exec {lock}>&-

@@ -70,5 +70,20 @@ jobs:
       - name: Allow unprivileged user namespaces
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 
+      # As NixOS does by default. With br_netfilter, it also applies to traffic
+      # between containers on a bridge.
+      - name: Drop packets that fail a strict reverse path check
+        run: |
+          sudo modprobe br_netfilter
+          sudo sysctl -w net.bridge.bridge-nf-call-iptables=1 net.bridge.bridge-nf-call-ip6tables=1
+          sudo nft -f - <<'EOF'
+          table inet rpfilter {
+            chain prerouting {
+              type filter hook prerouting priority mangle + 10;
+              fib saddr . mark . iif oif missing counter drop
+            }
+          }
+          EOF
+
       - name: Test real sandboxes
         run: bash tests/live.sh --egress

@@ -400,20 +400,20 @@ assert_profile() {
 
 test_egress_switch_uses_the_proxy() {
   run_sandbox DOCKERSAND_EGRESS=permissive FAKE_EGRESS_PROXY=1
-  assert_arg dockersand-permissive-PID
+  assert_arg dockersand-egress-permissive-PID
   assert_profile "$src/share/dockersand/egress/permissive.conf"
   assert_arg HTTP_PROXY=http://172.30.0.2:3128
   assert_no_arg --add-host
   expect_same_launch FAKE_EGRESS_PROXY=1 --egress permissive test env
   expect_rejected run --egress permissive test
-  grep -Fq 'unable to start dockersand-permissive' "$fixture/stderr" || fail 'missing proxy diagnostic'
+  grep -Fq 'unable to start dockersand-egress-permissive' "$fixture/stderr" || fail 'missing proxy diagnostic'
   echo 'PASS: --egress matches DOCKERSAND_EGRESS and requires the proxy to start'
 }
 
 test_egress_profiles() {
   local user="$XDG_CONFIG_HOME/dockersand/egress" profile
   run_sandbox FAKE_EGRESS_PROXY=1 --egress agents test env
-  assert_arg dockersand-agents-PID
+  assert_arg dockersand-egress-agents-PID
   assert_profile "$src/share/dockersand/egress/agents.conf"
   expect_same_launch FAKE_EGRESS_PROXY=1 DOCKERSAND_EGRESS=agents
   expect_same_launch FAKE_EGRESS_PROXY=1 DOCKERSAND_EGRESS=permissive --egress agents test env
@@ -423,7 +423,7 @@ test_egress_profiles() {
   run_sandbox FAKE_EGRESS_PROXY=1 --egress agents test env
   assert_profile "$user/agents.conf"
   run_sandbox FAKE_EGRESS_PROXY=1 --egress mine test env
-  assert_arg dockersand-mine-PID
+  assert_arg dockersand-egress-mine-PID
   rm -r "$user"
   # The bundled profile could be looser than the one this hides
   ln -s "$fixture/gone" "$user"
