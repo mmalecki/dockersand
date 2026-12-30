@@ -747,7 +747,7 @@ start_forwarder() {
 network_args() {
   local proxy network lock proxy_ip proxy_url host_gateway spec
   if [[ -n "$DOCKERSAND_EGRESS" ]]; then
-    proxy="dockersand-$DOCKERSAND_EGRESS"
+    proxy="dockersand-egress-$DOCKERSAND_EGRESS"
     network="$proxy-$$"
     mkdir -p "$state/locks"
     exec {lock}>>"$state/locks/egress"
