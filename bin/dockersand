@@ -752,11 +752,11 @@ network_args() {
     flock "$lock"
     start_proxy "$proxy" "$(egress_profile "$DOCKERSAND_EGRESS")"
     remove_stale_networks "$proxy"
-    # internal alone leaves host services reachable on the bridge. Docker
-    # picks the subnet. It would run out after some 30 of the default size.
-    docker network create --internal --ipv6 --subnet 0.0.0.0/28 \
-      -o com.docker.network.bridge.gateway_mode_ipv4=isolated \
-      -o com.docker.network.bridge.gateway_mode_ipv6=isolated \
+    # Not a bridge: the host has an address on it, which leaves its services
+    # reachable, and without one, firewalls with a strict reverse path check
+    # drop all traffic. Docker picks the subnet. It would run out after some 30
+    # of the default size.
+    docker network create -d macvlan --internal --ipv6 --subnet 0.0.0.0/28 \
       --label "dockersand.proxy=$proxy" "$network" >/dev/null || die "unable to create network $network"
     docker network connect "$network" "$proxy"
     exec {lock}>&-

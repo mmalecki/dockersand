@@ -65,9 +65,28 @@ test_host_inference() (
   echo 'PASS: --egress allows host inference only through Squid and only when configured'
 )
 
+# The host's end of a sandbox's network has a link-local address. From a
+# container without gVisor, as that has its own network stack.
+test_network_does_not_reach_the_host() (
+  local profile=permissive network addresses address
+  python3 -m http.server 9932 --bind :: --directory "$fixture" >/dev/null 2>&1 &
+  server=$!
+  trap 'kill "$server" || true' EXIT
+  client true
+  network="$(docker network ls -q --filter label=dockersand.proxy=dockersand-permissive)"
+  addresses="$(ip -o addr show dev "dm-$network" | awk '{ sub("/.*", "", $4); print $4 }')"
+  for address in $addresses; do
+    wait_for curl -gs -o /dev/null "http://[$address%25dm-$network]:9932/" || fail "host service is not listening on $address"
+    if docker run --rm --network "$network" "$image" curl -gs --max-time 3 -o /dev/null "http://[$address%25eth0]:9932/"; then
+      fail "host service reachable on $address"
+    fi
+  done
+  echo "PASS: the host isn't reachable from a sandbox's network"
+)
+
 # Two sandboxes started together, with no proxy running yet
 test_sessions_share_a_proxy_but_no_network() {
-  local profile=permissive address network addresses server status
+  local profile=permissive address network server status
   docker rm -fv dockersand-permissive >/dev/null 2>&1 || true
   "$launcher" run --egress permissive "$image" \
     sh -c 'hostname -i | tr " " "\n" | grep -F . >address; exec busybox httpd -f -p 8000' </dev/null &
@@ -79,8 +98,6 @@ test_sessions_share_a_proxy_but_no_network() {
 
   network="$(docker network ls -q --filter "name=^dockersand-permissive-$server_sandbox$")"
   [[ -n "$network" ]] || fail 'no network for the first sandbox'
-  addresses="$(ip -o addr show dev "br-$network")"
-  [[ -z "$addresses" ]] || fail "sandbox bridge has host addresses: $addresses"
   docker run --rm --network "$network" "$image" \
     curl -s --retry-connrefused --retry 5 --max-time 3 -o /dev/null "http://$address:8000/" ||
     fail 'the first sandbox is not listening'
@@ -242,6 +259,7 @@ test_agents_policy() {
 }
 
 test_host_inference
+test_network_does_not_reach_the_host
 test_sessions_share_a_proxy_but_no_network
 test_published_port
 test_broken_profile_is_not_loaded
