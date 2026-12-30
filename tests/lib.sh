@@ -72,6 +72,7 @@ if [[ "$1" != run && "${FAKE_EGRESS_PROXY:-}" == 1 ]]; then
     'inspect {{.State.Running}}') echo true ;;
     inspect*) echo 172.30.0.2 ;;
     cp*.conf) echo "$3" >"$FAKE_DOCKER_ARGS_FILE.profile" ;;
+    create*) printf '%s\0' "$@" >"$FAKE_DOCKER_ARGS_FILE.forwarder" ;;
   esac
   exit 0
 fi
