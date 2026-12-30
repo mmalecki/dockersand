@@ -46,7 +46,7 @@ Or fire up some random Vite application you just downloaded off GitHub, without
 worrying about what it'll do to your machine:
 
 ```sh
-dockersand run -p 5173:5173 node:24 \
+dockersand run --egress permissive -p 5173:5173 node:24 \
      sh -c 'npm ci && npm run dev -- --host 0.0.0.0'
 ```
 
