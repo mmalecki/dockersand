@@ -108,17 +108,17 @@ test_sessions_share_a_proxy_but_no_network() {
 
 test_published_port() {
   local profile=permissive network address
-  "$launcher" run --egress permissive -p 18000:8000 "$image" \
-    sh -c 'echo published >marker.txt; exec busybox httpd -f -p 8000' </dev/null &
+  "$launcher" run --egress permissive -p 18000:8000 -p 18001-18002:8001-8002/tcp "$image" \
+    sh -c 'echo published >marker.txt; exec busybox httpd -f -p 8002' </dev/null &
   server_sandbox=$!
   network="dockersand-permissive-$server_sandbox"
-  wait_for curl --noproxy '*' -fs -o /dev/null http://127.0.0.1:18000/marker.txt || fail 'published port is not reachable'
-  [[ "$(docker port "$network")" == '8000/tcp -> 127.0.0.1:18000' ]] || fail 'published beyond loopback'
+  wait_for curl --noproxy '*' -fs -o /dev/null http://127.0.0.1:18002/marker.txt || fail 'published port is not reachable'
+  [[ "$(docker port "$network" 8002)" == 127.0.0.1:18002 ]] || fail 'published beyond loopback'
 
   # The other sandbox can't get in through the forwarder, on either network
   for address in $(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' "$network"); do
-    unreachable "http://$address:8000/marker.txt"
-    denied "http://$address:8000/marker.txt"
+    unreachable "http://$address:8002/marker.txt"
+    denied "http://$address:8002/marker.txt"
   done
   [[ "$(docker exec "$network" cat /proc/sys/net/ipv4/ip_forward /proc/sys/net/ipv6/conf/all/forwarding)" == $'0\n0' ]] ||
     fail 'the forwarder forwards packets'
@@ -126,6 +126,9 @@ test_published_port() {
     fail 'launched with a taken port'
   fi
   grep -Fq 'port is already allocated' "$fixture/stderr" || fail 'missing taken port diagnostic'
+  if "$launcher" run --egress permissive -p 8000 localhost:1/missing </dev/null 2>/dev/null; then
+    fail 'launched a missing image'
+  fi
 
   kill "$server_sandbox"
   wait "$server_sandbox" || true

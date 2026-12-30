@@ -366,17 +366,6 @@ test_invalid_ports_rejected() {
   echo 'PASS: invalid ports, and UDP ones with egress filtering, are rejected'
 }
 
-test_forwarder_publishes_ports_with_egress() {
-  run_sandbox FAKE_EGRESS_PROXY=1 --egress permissive -p 80 -p 8000-8001:3000-3001/tcp test env
-  assert_no_arg -p
-  assert_arg --network-alias
-  mapfile -d '' -t args <"$FAKE_DOCKER_ARGS_FILE.forwarder"
-  option_values -p
-  [[ "${values[*]}" == '127.0.0.1::80 127.0.0.1:8000-8001:3000-3001/tcp' ]] || fail "unexpected published ports: ${values[*]}"
-  [[ "${args[*]: -3}" == '80 3000 3001' ]] || fail "unexpected forwarded ports: ${args[*]: -3}"
-  echo 'PASS: with egress filtering, a forwarder publishes the ports'
-}
-
 test_dns_switch_overrides_environment() {
   run_sandbox
   assert_no_arg --dns
@@ -1146,7 +1135,6 @@ test_stdin_and_tty_only_on_request
 test_published_ports_default_to_loopback
 test_publish_switches_override_environment
 test_invalid_ports_rejected
-test_forwarder_publishes_ports_with_egress
 test_dns_switch_overrides_environment
 test_invalid_nameservers_rejected
 test_egress_switch_uses_the_proxy

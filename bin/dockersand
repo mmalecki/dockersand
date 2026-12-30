@@ -694,6 +694,8 @@ remove_stale_networks() {
     pid="${network##*-}"
     # One with our own PID is from an earlier process
     [[ "$pid" == "$$" || ! -d "/proc/$pid" ]] || continue
+    # Only there if the launcher was killed before attaching to it
+    docker rm -f "$network" >/dev/null 2>&1 || true
     # A container can outlive its docker client
     [[ -z "$(docker network inspect -f "{{range .Containers}}{{if ne .Name \"$1\"}}{{.Name}}{{end}}{{end}}" "$network")" ]] || continue
     docker network disconnect -f "$network" "$1" 2>/dev/null || true
@@ -720,7 +722,7 @@ start_forwarder() {
     --cap-drop ALL --security-opt no-new-privileges --user nobody \
     --entrypoint sh alpine/socat -c '
       for port; do
-        socat -t 3600 "TCP4-LISTEN:$port,fork,reuseaddr" "TCP4:sandbox:$port" &
+        socat -t 3600 "TCP-LISTEN:$port,fork" "TCP4:sandbox:$port" &
       done
       exec cat
     ' sh "${ports[@]}" >/dev/null || die "unable to create the port forwarder"
