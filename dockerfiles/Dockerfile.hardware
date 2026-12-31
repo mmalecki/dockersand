@@ -3,13 +3,16 @@ FROM ${BASE}
 
 USER root
 # Headless rendering for CadQuery and build123d, plus KiCad and circuit simulation.
-RUN apt update -y \
+# KiCad comes from backports, since trixie's KiCad 9 can't open KiCad 10 files.
+RUN echo 'deb http://deb.debian.org/debian trixie-backports main' \
+    > /etc/apt/sources.list.d/backports.list \
+ && apt update -y \
  && apt install -y --no-install-recommends \
     libgl1 libgl1-mesa-dri libx11-6 xvfb xauth \
     libnspr4 libnss3 libatk1.0-0t64 libatk-bridge2.0-0t64 libatspi2.0-0t64 \
     libxcomposite1 libxdamage1 libxrandr2 libgbm1 libxkbcommon0 \
     libasound2t64 fontconfig \
-    kicad kicad-symbols kicad-footprints ngspice \
+    kicad/trixie-backports kicad-symbols/trixie-backports kicad-footprints/trixie-backports ngspice \
  && rm -rf /var/lib/apt/lists/*
 
 # text-to-cad's server runs on a uv-managed Python 3.14.
